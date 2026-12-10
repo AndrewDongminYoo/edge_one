@@ -8,7 +8,7 @@ workspace:
   - packages/edge-one-calibrate
   - packages/edge-one-benchmark
 dev_dependencies:
-  melos: ^8.10.1
+  melos: ^8.10.2
 melos:
   scripts:
     analyze:
