@@ -159,7 +159,7 @@ Files: `.github/workflows/ci.yml`, a new scheduled workflow under `.github/workf
 
 - [x] Add the package's tests and analysis to the "System One schema and generated types" job, next to its "Test blocking native FFI lifecycle and bundled bindings" step, which already builds the native core with `tools/test_ffi_lifecycle.sh`.
 - [x] Add a weekly scheduled workflow that copies the workspace, overrides `flutter_edge_ai` to the newest published version, and runs the package tests; a failure is the signal to review the SPI before widening the range.
-- [ ] Open the PR, let the hosted review and CI run, and record the first scheduled-run result once it exists.
+- [x] Open the PR, let the hosted review and CI run, and record the first scheduled-run result once it exists.
 
 Correction (2026-12-14), from execution:
 
@@ -171,6 +171,13 @@ Correction (2026-12-14), from execution:
 - One local run on macOS resolved `flutter_edge_ai` 2.9.1, the newest published version on 2026-12-14, and all package tests passed.
 - The PR and the hosted review happen in this run; the first scheduled-run result can exist only after the merge, so it is recorded then and the third checkbox stays open.
 - Files outside the list also changed: `tools/check_flutter_edge_ai_drift.sh` holds the drift check, and the package `README.md` describes the weekly workflow and what a failure means.
+
+Correction (2026-12-14), after the merge:
+
+- The PR was #79, merged as 6f56801.
+- The first run of the drift workflow was started by hand through `workflow_dispatch` on 6f56801, before the first schedule ([run 49177437655](https://github.com/AndrewDongminYoo/edge_one/actions/runs/49177437655)).
+  It resolved `flutter_edge_ai` 2.9.1, and 53 package tests passed with 1 skipped (the real-model test); the run succeeded in under 3 minutes.
+- The scheduled runs that follow use the same workflow and job, so this plan does not record them; a failed run is the signal described in Task 7.
 
 ## Follow-up outside this plan
 
