@@ -7,9 +7,14 @@ import 'package:edge_one_flutter/edge_one_flutter.dart';
 import 'package:flutter/services.dart' show AssetBundle;
 import 'package:flutter_edge_ai/engine.dart';
 
-/// The native engine a model reads from: one evaluation at a time, freed by
-/// [dispose].
+import 'session.dart';
+
+/// The native engine a model reads from: one evaluation at a time, stopped by
+/// [cancel] and freed by [dispose].
 abstract interface class DecisionEngine implements SystemOneBackend {
+  /// Stops the running evaluation, which then fails with status 499.
+  Future<void> cancel();
+
   Future<void> dispose();
 }
 
@@ -79,7 +84,7 @@ final class EdgeOneDecisionModelProvider extends DecisionModelProvider {
       );
     }
     final engine = await _openEngine(VerifiedModel(file, manifest));
-    return EdgeOneDecisionModel._(spec, _description(), engine);
+    return EdgeOneDecisionModel._(spec, _description(), engine, manifest.id);
   }
 
   void _checkClaimed(DecisionModelSpec spec) {
@@ -113,7 +118,12 @@ final class EdgeOneDecisionModelProvider extends DecisionModelProvider {
 
 /// The pinned model opened on a [DecisionEngine].
 final class EdgeOneDecisionModel extends DecisionModel {
-  EdgeOneDecisionModel._(this.spec, this.description, this._engine);
+  EdgeOneDecisionModel._(
+    this.spec,
+    this.description,
+    this._engine,
+    this._modelId,
+  );
 
   @override
   final DecisionModelSpec spec;
@@ -123,13 +133,23 @@ final class EdgeOneDecisionModel extends DecisionModel {
 
   final DecisionEngine _engine;
 
+  /// Shared by every session, so that only the running call cancels [_engine].
+  final _lease = EngineLease();
+
+  /// The `model` field of the requests that its sessions send.
+  final String _modelId;
+
   @override
   PreferredBackend get activeBackend => PreferredBackend.cpu;
 
   @override
   Future<DecisionSession> openSession(DecisionSessionRequest request) async =>
-      throw const DeciderUnsupportedException(
-        'edge_one decision sessions are not available yet.',
+      EdgeOneDecisionSession(
+        request,
+        engine: _engine,
+        lease: _lease,
+        model: _modelId,
+        maxInputTokens: description.maxInputTokens,
       );
 
   @override
@@ -144,6 +164,9 @@ final class _LocalDecisionEngine implements DecisionEngine {
   @override
   Future<SystemOneResponse> evaluate(SystemOneRequest request) =>
       _engine.evaluate(request);
+
+  @override
+  Future<void> cancel() => _engine.cancel();
 
   @override
   Future<void> dispose() => _engine.dispose();

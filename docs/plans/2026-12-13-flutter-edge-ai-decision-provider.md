@@ -78,12 +78,35 @@ Correction (2026-12-13), from execution:
 
 Files: `lib/src/session.dart`, `test/session_test.dart`.
 
-- [ ] Write failing tests with a fake `SystemOneBackend` that records requests:
+- [x] Write failing tests with a fake `SystemOneBackend` that records requests:
       the input text becomes `state`; the question alone, or the question, a blank line and the SPI instructions, becomes `instructions` of key `q`; option ids and descriptions become Choice names and criteria; two sessions differing only in `question` send requests whose `instructions` differ.
       Task 6 checks the same property through the real renderer and model.
-- [ ] Write failing answer tests: Choice maps probabilities, `ScoreKind.probability` ranking, normalized confidence and the top choice; Noul maps probabilities over exactly `no` and `yes` and chooses the larger; every mapped answer is built through the `DeciderAnswer` constructor.
-- [ ] Write failing error tests: image or audio input throws `DeciderUnsupportedException`; 499 maps to `DeciderCancelledException`; 409 to the busy error; 422 with the token-budget reason to `DeciderInputTooLongException`; any other 422 to `ArgumentError`.
-- [ ] Implement `openSession` and `EdgeOneDecisionSession`, then run the package tests.
+- [x] Write failing answer tests: Choice maps probabilities, `ScoreKind.probability` ranking, normalized confidence and the top choice; Noul maps probabilities over exactly `no` and `yes` and chooses the larger; every mapped answer is built through the `DeciderAnswer` constructor.
+- [x] Write failing error tests: image or audio input throws `DeciderUnsupportedException`; 499 maps to `DeciderCancelledException`; 409 to the busy error; 422 with the token-budget reason to `DeciderInputTooLongException`; any other 422 to `ArgumentError`.
+- [x] Implement `openSession` and `EdgeOneDecisionSession`, then run the package tests.
+
+Correction (2026-12-13), from execution:
+
+- `DeciderRequest` has only a private constructor, so the tests drive each session through `createModel`, `createDecider` and `choose` with a fake `DecisionEngine` that round-trips requests through `SystemOneJson` and checks its answers as `LocalEngine` does.
+  Core refuses image and audio input before the session runs; the session keeps its own text-only check, and the image test sees the refusal of core.
+- The busy error is `EdgeOneEngineBusyException`, a `DeciderException` subtype exported by the package: core closes the model for any other exception type, so 409 must not reach it as `LocalEngineException`.
+  Other native statuses pass through unchanged, and core closes the model as an engine failure.
+- The engine reports no token count for the budget case, so `DeciderInputTooLongException.actualTokens` is `maxInputTokens + 1`, the lower bound.
+- Core refuses request JSON over 4 MiB while it parses, before it renders, so that 422 has no token-budget reason.
+  The session measures the encoded request first and throws `DeciderInputTooLongException` for one over that limit, which is far longer than the model's window, instead of letting it become an `ArgumentError`.
+- `openSession` refuses every calibration except `DecisionCalibration.fromModel()` with `ArgumentError`; Task 5 adds `EdgeOneDecisionCalibration`.
+- No answer reports an abstain signal yet, because this run adds no abstain rule.
+  Task 5 must reconcile two definitions: the spec's Calibration section names the calibrated confidence as the signal, and `flutter_edge_ai` defines `AbstainSignalKind.topProbability` as the highest calibrated probability.
+- Noul answers carry no confidence, as the spec and BLUEPRINT.md require; Choice answers carry the engine's confidence, and a single-option Choice carries none.
+  Ties rank the option given first, and `choice` is the first ranked option, not the engine's `choice` field.
+  `ranked` holds at most `topK` options; `probabilities` holds every option.
+- A `cancelToken` cancelled while the engine evaluates calls `DecisionEngine.cancel`, so the native evaluation stops with 499 instead of running to the end.
+  The sessions of one model share an `EngineLease`: only the call that holds it may cancel the engine, and a call that arrives while another holds it is refused with the busy error before it reaches the engine, so a cancel never stops another session's evaluation.
+  Closing a session cancels its own running evaluation and waits until it releases the engine, so other sessions are not left busy.
+  `CancelToken` cannot remove a listener, so each token gets one listener, kept in an `Expando`, that holds only the calls still running; a token reused across many calls does not pile up listeners.
+- Empty SPI `instructions` count as absent.
+- The provenance names `DeciderMethod.crossEncoder` and the calibration `supplied`, and reports the whole engine call as `scoreTime`, because the engine renders, prefills and scores in one call.
+- Files outside the list also changed: `lib/src/provider.dart` opens the session, `lib/edge_one_flutter_edge_ai.dart` exports the busy error, `test/provider_test.dart` replaces the refused-session test, the shared test fixtures moved to `test/fixtures.dart`, and the package `README.md` describes the mapping.
 
 ## Task 5: calibration and abstention
 
