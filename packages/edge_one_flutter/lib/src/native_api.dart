@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ffi';
 
 import 'package:ffi/ffi.dart';
@@ -43,7 +44,9 @@ final class NativeApi {
         ? native.eo_evaluate(Pointer.fromAddress(address), request, status)
         : _bindings.eo_evaluate(Pointer.fromAddress(address), request, status);
     try {
-      if (status.value != 200) throw LocalEngineException(status.value);
+      if (status.value != 200) {
+        throw LocalEngineException(status.value, reason: _reason(result));
+      }
       if (result == nullptr) throw const LocalEngineException(503);
       try {
         return result.cast<Utf8>().toDartString();
@@ -55,6 +58,21 @@ final class NativeApi {
       free(result);
     }
   });
+
+  // Reads only error.reason and maps it into a closed set; the native message
+  // and any unknown reason are dropped. An unreadable buffer yields null.
+  static LocalFailureReason? _reason(Pointer<Char> result) {
+    if (result == nullptr) return null;
+    try {
+      final json = jsonDecode(result.cast<Utf8>().toDartString());
+      if (json case {'error': {'reason': 'token_budget'}}) {
+        return LocalFailureReason.tokenBudget;
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
 
   void cancel(int address) {
     if (_bindings == null) {
