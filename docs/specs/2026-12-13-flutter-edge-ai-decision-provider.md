@@ -1,0 +1,133 @@
+# flutter_edge_ai decision model provider
+
+A new workspace package, `edge_one_flutter_edge_ai`, implements the experimental `DecisionModelProvider` SPI of [`flutter_edge_ai`](https://pub.dev/packages/flutter_edge_ai) 2.9.0 on top of `edge_one_flutter`.
+It lets a `flutter_edge_ai` app answer Choice and Noul questions that are defined at request time, with edge_one's pinned general verdict model, through the package's own `Decider` API.
+It adds no remote call: escalation stays in `HybridRouter` (see [question-level hybrid routing](2026-10-04-m2-hybrid-routing.md)).
+
+## Why
+
+`flutter_edge_ai` already ships two decider kinds (read from the 2.9.0 archive, `skills/flutter-edge-ai-decisions/SKILL.md`, on 2026-12-13):
+
+- An embedding decider answers Choice only, needs 5–30 example requests per option, and returns probabilities only after `fromLabelled` calibration.
+- A language-model decider needs a `.litertlm` file that LiteTune trained on one decision; the question and options at call time must equal the trained ones.
+
+Neither answers a question that the app defines at request time with one general model.
+That is what edge_one's verdict scoring does (BLUEPRINT.md § 온디바이스 추론 원리, method A).
+The SPI accepts the question, options, question type and instructions at `createDecider` time and opens one engine session per question, so a general model fits it without a trained file per decision.
+The package documents the SPI but, at 2.9.0, says no package in its repository ships a provider.
+
+## Goals and non-goals
+
+Goals:
+
+- `FlutterEdgeAi.initialize(decisionModels: [EdgeOneDecisionModelProvider()])` makes the pinned edge_one model installable and usable as a `flutter_edge_ai` decision model.
+- `createDecider` with `DeciderQuestionType.choice` or `noul` returns a `Decider` whose `choose` runs edge_one's native scorer and returns a valid `DeciderAnswer`.
+- Answers carry probabilities, a confidence and a ranked list for Choice, and P(yes) for Noul, computed the same way as `LocalEngine.evaluate`.
+
+Non-goals:
+
+- Score questions (see [Score](#score)).
+- Remote escalation, masking, budgets or shadow mode inside the provider.
+- Multi-question prefix sharing through the SPI (see [Limits](#limits)).
+- Android, which `edge_one_flutter` does not build yet (issue #14).
+- Publishing to pub.dev before the source packaging decision for `edge_one_flutter` (its README; issue #21).
+
+## Package and dependency
+
+The package lives at `packages/edge_one_flutter_edge_ai` in the existing Melos and pub workspace, next to `edge_one_flutter`.
+It depends on `edge_one`, `edge_one_flutter` and `flutter_edge_ai`, and declares `publish_to: none` like the other workspace packages.
+The name does not use the `flutter_edge_ai_` prefix, which the upstream publisher uses for its own engine packages.
+
+The SPI is `@experimental` and may change in a minor release; 2.9.0 already carried breaking Decider changes.
+The constraint is `flutter_edge_ai: '>=2.9.0 <2.10.0'`, and files that use the SPI add `// ignore_for_file: experimental_member_use`.
+This extends the repository's rule for llama.cpp (exact pin, CI regression check before a bump) to a pub dependency.
+A scheduled CI job resolves the newest `flutter_edge_ai` outside the range and runs the package tests, so an upstream break shows before a bump instead of after it.
+
+## Model identity
+
+The provider claims exactly one model: the file that the bundled `assets/model_manifest.json` of `edge_one_flutter` pins (`file`, `bytes`, `sha256`).
+
+- `canHandle(spec)` is true only for a `DecisionModelSpec` whose single file has the manifest's `file` name.
+  The provider exposes a helper that builds that spec from the manifest, with `source` and `expectedSize: bytes`, so apps do not retype the pin.
+- `describe(spec)` returns question types `{choice, noul}`, backends `{cpu}`, `maxOptions: 26` (the local option cap in BLUEPRINT.md), and `maxInputTokens` equal to the manifest's `limits.n_ctx`, which the renderer and scorer enforce as the token budget.
+- `createModel(spec, files, config)` checks the installed file's size and SHA-256 against the manifest, with the same digest check that `ModelStore` uses, then builds `VerifiedModel(file, manifest)` (its constructor is public) and opens a `LocalEngine`.
+  A size or hash mismatch throws `DeciderUnsupportedException` before the engine opens.
+
+`flutter_edge_ai` downloads and stores the file.
+`ModelStore` from `edge_one_flutter` is not used on this path, and the caller-side lease rule of `LocalEngine` (backing bytes immutable until the last `dispose`) still applies to the file that `flutter_edge_ai` installed.
+
+## Session mapping
+
+`openSession(DecisionSessionRequest)` keeps the question, options, question type and instructions.
+Each `answer(DeciderRequest)` builds one `SystemOneRequest`:
+
+| SPI value                              | System One field                                  |
+| -------------------------------------- | ------------------------------------------------- |
+| `DeciderRequest.input` (text only)     | `state`                                           |
+| `question` and optional `instructions` | the `instructions` of the single question key `q` |
+| `DeciderOption.id`                     | the Choice option name                            |
+| `DeciderOption.description`            | the option's criterion (null when absent)         |
+| question type                          | `type`: `choice` or `noul`                        |
+
+`ChoiceQuestion` and `NoulQuestion` have no question-text field (only `type`, `instructions` and `criteria`), and the renderer writes `Question [<type>]:` and then `instructions` on the same line, never the question key.
+So the question must travel in `instructions`: it is the question alone when the SPI `instructions` is null, and otherwise the question, a blank line, and the SPI `instructions`.
+The key `q` carries no meaning for the model.
+A test sends two sessions that differ only in `question` and asserts that the rendered prompts differ.
+
+An image or audio input throws `DeciderUnsupportedException`, because the verdict model reads text only.
+A non-empty `DeciderInput.context` is already refused by core at 2.9.0, because decision-model deciders report `supportsContext: false`.
+The session calls `LocalEngine.evaluate` and maps the answer:
+
+- Choice: `probabilities` from the answer distribution, `ranked` sorted by probability with `ScoreKind.probability`, `confidence` from the same normalized maximum that BLUEPRINT.md defines, and `choice` the top option unless the abstain rule applies.
+- Noul: `questionType: noul`, `probabilities` over exactly `no` and `yes` (1 − P(yes) and P(yes)), and `choice` the more probable of the two; `DeciderAnswer.noul` then reads P(yes). Noul never abstains, as the `DeciderAnswer` contract requires.
+- Native statuses map to SPI exceptions: 499 to `DeciderCancelledException`, 409 to a typed busy error (`LocalEngine` refuses competing evaluations), and 422 as below.
+- Core returns 422 both for an invalid request and for a rendered input over the token budget (`renderer.cpp`, `scorer.cpp`), but the SPI needs `DeciderInputTooLongException` for the second case only.
+  The provider must not tell them apart by the error message.
+  Instead, `edge_one_core` adds a stable machine-readable reason for the budget case to its error result, keeping status 422 and the five-function ABI unchanged; the provider maps that reason to `DeciderInputTooLongException` and every other 422 to `ArgumentError`.
+
+`DeciderAnswer` validates itself (exactly one of `choice` and `abstainReason`, probabilities that sum to 1 within 1e-6, sorted `ranked`).
+The mapping is tested against that constructor for every case, not only against edge_one's own types.
+
+## Calibration and abstention
+
+`DecisionCalibration.fromModel()` uses the temperature from the pinned readout manifest and never abstains.
+An `EdgeOneDecisionCalibration` subtype carries one question key's `CalibrationProfile` entry (temperature and threshold) from `thresholds.json`, with the model hash.
+On a hash mismatch, `createDecider` throws `ArgumentError`; this is stricter than `HybridRouter`, which falls back, because a decider has no remote path to fall back to.
+With a threshold, a Choice answer whose calibrated confidence is below it abstains with `AbstainReason.belowThreshold`, and its provenance carries that confidence as the signal with `AbstainSignalKind.topProbability`; the probabilities and ranking stay in the answer.
+An answer at or above the threshold chooses and carries the same signal, as the `DeciderAnswer` contract requires.
+A `thresholds.json` entry with `threshold: null` means reject every answer, including confidence 1 (`QuestionCalibration.accepts`), so a Choice session with that calibration always abstains with `AbstainReason.belowThreshold`.
+Its provenance must satisfy the contract that the signal is below the threshold; the implementation reports a threshold above 1 and a test asserts that the `DeciderAnswer` constructor accepts it.
+If the constructor refuses every such encoding, `createDecider` refuses a null-threshold calibration with `ArgumentError` instead, so no answer is ever accepted for that question.
+Any other `DecisionCalibration` subtype is refused with `ArgumentError`, as the SPI requires.
+
+## Score
+
+At 2.9.0, `DecisionModel.createDecider` and `DecisionSessionRequest` carry no level count or legend; options must be empty for Score.
+A LiteTune model reads its levels from the trained file, but a general model needs them from the caller.
+So v1 does not list Score in `describe`.
+The upstream proposal is an optional `legend` (level index to text) on `createDecider` and `DecisionSessionRequest` for Score questions.
+Opening that proposal is a separate step after this package works for Choice and Noul.
+
+## Limits
+
+- One question per session: `Decider.chooseAll` over several deciders prefills the same `state` once per decider, so edge_one's exact prefix sharing is not used on this path.
+  Apps that need several questions over one state should call `DecisionClient` with one `SystemOneRequest`.
+- CPU only, as `edge_one_flutter` is today; macOS and Linux build natively, and iOS has cross-target flags without runtime evidence (issue #11).
+- `LocalEngine` runs one evaluation at a time; concurrent `choose` calls on one model get the busy error instead of a queue.
+
+## Verification
+
+1. Package tests with a fake `SystemOneBackend` behind the session: every Choice and Noul mapping row, the question carried in `instructions`, abstention with a threshold, with a null threshold and without calibration, hash mismatch, refused calibration subtype, image input, and each native status, all asserting a valid `DeciderAnswer`.
+   A core test covers the new token-budget reason, and the existing native tests still pass.
+2. `describe` and `canHandle` tests: the pinned file name is claimed, any other name is not, and Score is not listed.
+3. A macOS integration test, gated on the pinned model file being present, that installs it through `flutter_edge_ai`, runs one Choice and one Noul `choose`, and compares the probabilities with `LocalEngine.evaluate` on the same request (exact match expected, same engine and settings).
+4. The scheduled upstream-drift CI job from [Package and dependency](#package-and-dependency).
+5. `dart format`, `flutter analyze` and the existing workspace gates pass.
+
+## Open decisions
+
+Each has a default that this spec uses; changing one changes the sections named.
+
+- Package location: in this workspace (default, from the repository's own layout) or a separate repository; affects Package and dependency.
+- Hash mismatch: throw (default) or fall back to the manifest temperature with no threshold; affects Calibration and abstention.
+- Score: wait for an upstream `legend` field (default) or encode the legend into `instructions`; affects Score.
