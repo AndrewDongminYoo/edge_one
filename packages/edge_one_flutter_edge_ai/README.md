@@ -24,3 +24,15 @@ dart format --output=none --set-exit-if-changed packages/edge_one_flutter_edge_a
 ```
 
 The package tests build the `edge_one_flutter` native asset, which needs CMake 3.24 or later; run `flutter test` from `packages/edge_one_flutter_edge_ai`.
+
+## Real-model check
+
+`test/real_model_test.dart` installs the pinned model through `FlutterEdgeAi.installDecisionModel()`, runs one Choice and one Noul `choose`, and expects the same probabilities as `LocalEngine.evaluate` on the same requests.
+It also checks that two Choice deciders that differ only in `question` give different probabilities.
+It skips unless `EDGE_ONE_MODEL_PATH` names a file called `Jev-Style-0.8B-Decision-v3-Q4_K_M.gguf` with the pinned size; the provider then checks its SHA-256.
+The model file is 529,296,864 bytes, and the test does not download it.
+Run it on macOS only while no other build or emulator runs, from `packages/edge_one_flutter_edge_ai`:
+
+```sh
+EDGE_ONE_MODEL_PATH=/path/to/Jev-Style-0.8B-Decision-v3-Q4_K_M.gguf flutter test test/real_model_test.dart
+```
