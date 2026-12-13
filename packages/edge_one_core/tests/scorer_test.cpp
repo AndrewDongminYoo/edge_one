@@ -14,11 +14,12 @@ using namespace edge_one;
       throw std::runtime_error(#condition);                                                        \
   } while (false)
 
-template <class F> void rejected(int status, F operation) {
+template <class F> void rejected(int status, F operation, const char *reason = nullptr) {
   try {
     operation();
   } catch (const Error &error) {
     CHECK(error.status == status);
+    CHECK(reason ? error.reason && std::string(error.reason) == reason : !error.reason);
     return;
   }
   throw std::runtime_error("expected scoring failure");
@@ -174,6 +175,21 @@ int main(int argc, char **argv) {
     rejected(422, [&] {
       score_request(decoder, rendered, manifest, 1024, ScoreMode::exact, cancelled, trace);
     });
+    const auto budget = static_cast<size_t>(manifest.n_ctx);
+    rejected(
+        422,
+        [&] {
+          score_request(decoder, request(budget + 1), manifest, 512, ScoreMode::exact, cancelled,
+                        trace);
+        },
+        token_budget_reason);
+    rejected(
+        422,
+        [&] {
+          score_request(decoder, request(budget - 6), manifest, 512, ScoreMode::exact, cancelled,
+                        trace);
+        },
+        token_budget_reason);
     std::cout << "Verdict readout, exact scheduling and state cleanup tests passed\n";
     return 0;
   } catch (const std::exception &error) {

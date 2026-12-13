@@ -12,9 +12,14 @@ using Json = nlohmann::ordered_json;
 using Tokens = std::vector<int32_t>;
 using Encoder = std::function<Tokens(const std::string &)>;
 
+// Stable machine-readable reason for a rendered input over the token budget.
+inline constexpr const char *token_budget_reason = "token_budget";
+
 struct Error : std::runtime_error {
-  Error(int32_t code, const std::string &message) : std::runtime_error(message), status(code) {}
+  Error(int32_t code, const std::string &message, const char *why = nullptr)
+      : std::runtime_error(message), status(code), reason(why) {}
   int32_t status;
+  const char *reason; // Static string or null; never request text.
 };
 
 struct Manifest {

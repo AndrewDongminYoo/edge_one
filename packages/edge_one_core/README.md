@@ -62,6 +62,8 @@ separate platform work.
   `eo_free`. Null output pointers are allowed, and cancel/close/free accept null.
   Allocation failure may produce a null string. Error JSON has
   `{"error":{"status":422,"message":"..."}}` shape rather than an answer.
+  A rendered input over `limits.n_ctx` also carries `"reason":"token_budget"`;
+  other errors have no `reason` key.
 
 ## Rendering and scorer seam
 

@@ -49,6 +49,7 @@ EO_API eo_engine *eo_open(const char *model_path, const char *manifest_json,
  * status is optional. One evaluation per engine; competing calls return BUSY.
  * Valid requests use pinned verdict scoring with exact sharing within the request.
  * Invalid requests or token budgets return INVALID_REQUEST; unavailable models return UNAVAILABLE.
+ * A token-budget failure adds "reason": "token_budget" to the error object.
  */
 EO_API char *eo_evaluate(eo_engine *engine, const char *request_json, int32_t *status) EO_NOEXCEPT;
 

@@ -45,12 +45,16 @@ Distributions score_request(Decoder &decoder, const RenderedRequest &request,
   const size_t prefix = request.prefix.size();
   const auto budget = static_cast<size_t>(manifest.n_ctx);
   size_t total = prefix;
-  if (prefix > budget || request.questions.empty())
+  if (request.questions.empty())
     throw Error(422, "Invalid rendered request");
+  if (prefix > budget)
+    throw Error(422, "Rendered input exceeds token budget", token_budget_reason);
   for (const auto &question : request.questions) {
-    if (question.tokens.size() > budget - total || question.slots.empty() ||
-        question.slots.size() != question.names.size() || question.slots.size() > 26)
-      throw Error(422, "Invalid rendered question or token budget");
+    if (question.tokens.size() > budget - total)
+      throw Error(422, "Rendered input exceeds token budget", token_budget_reason);
+    if (question.slots.empty() || question.slots.size() != question.names.size() ||
+        question.slots.size() > 26)
+      throw Error(422, "Invalid rendered question");
     total += question.tokens.size();
     for (size_t i = 0; i < question.slots.size(); ++i) {
       const size_t slot = question.slots[i];
