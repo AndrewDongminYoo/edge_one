@@ -5,6 +5,7 @@ environment:
 workspace:
   - packages/edge_one
   - packages/edge_one_flutter
+  - packages/edge_one_flutter_edge_ai
   - packages/edge-one-calibrate
   - packages/edge-one-benchmark
 dev_dependencies:

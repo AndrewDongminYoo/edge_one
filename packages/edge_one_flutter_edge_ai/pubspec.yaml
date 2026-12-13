@@ -1,0 +1,13 @@
+name: edge_one_flutter_edge_ai
+description: Planned flutter_edge_ai decision model provider for the edge_one pinned verdict model.
+version: 0.0.1
+publish_to: none
+environment:
+  sdk: ^3.10.0
+resolution: workspace
+dependencies:
+  edge_one: 0.0.1
+  edge_one_flutter: 0.0.1
+  flutter:
+    sdk: flutter
+  flutter_edge_ai: ">=2.9.0 <2.10.0"

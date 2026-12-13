@@ -47,9 +47,14 @@ Correction (2026-12-13), from execution:
 
 Files: root `pubspec.yaml` (`workspace:`), `pubspec.lock`, `packages/edge_one_flutter_edge_ai/pubspec.yaml`, `lib/edge_one_flutter_edge_ai.dart`, `analysis_options.yaml`, `README.md`.
 
-- [ ] Add the package to the workspace with `publish_to: none`, dependencies on `edge_one`, `edge_one_flutter` and `flutter_edge_ai: '>=2.9.0 <2.10.0'`, and the same lint setup as `edge_one_flutter`.
-- [ ] Regenerate `pubspec.lock` with `flutter pub get`, then confirm `flutter pub get --enforce-lockfile` and `flutter analyze packages/edge_one_flutter_edge_ai` pass.
-- [ ] Confirm the resolved `flutter_edge_ai` version is 2.9.x and record it in the commit message.
+- [x] Add the package to the workspace with `publish_to: none`, dependencies on `edge_one`, `edge_one_flutter` and `flutter_edge_ai: '>=2.9.0 <2.10.0'`, and the same lint setup as `edge_one_flutter`.
+- [x] Regenerate `pubspec.lock` with `flutter pub get`, then confirm `flutter pub get --enforce-lockfile` and `flutter analyze packages/edge_one_flutter_edge_ai` pass.
+- [x] Confirm the resolved `flutter_edge_ai` version is 2.9.x and record it in the commit message.
+
+Correction (2026-12-13), from execution:
+
+- No `analysis_options.yaml` was added: `edge_one_flutter` has none and no package in the repository has one, so the same lint setup is the analyzer default.
+- `flutter pub get` resolved `flutter_edge_ai` 2.9.0 and added only new entries to `pubspec.lock`; no existing package version changed.
 
 ## Task 3: provider identity and model opening
 
