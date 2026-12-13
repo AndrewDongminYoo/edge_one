@@ -61,14 +61,18 @@ The provider claims exactly one model: the file that the bundled `assets/model_m
 `openSession(DecisionSessionRequest)` keeps the question, options, question type and instructions.
 Each `answer(DeciderRequest)` builds one `SystemOneRequest`:
 
-| SPI value                          | System One field                          |
-| ---------------------------------- | ----------------------------------------- |
-| `DeciderRequest.input` (text only) | `state`                                   |
-| `question`                         | the question text of the single key `q`   |
-| `instructions`                     | that question's `instructions`            |
-| `DeciderOption.id`                 | the Choice option name                    |
-| `DeciderOption.description`        | the option's criterion (null when absent) |
-| question type                      | `type`: `choice` or `noul`                |
+| SPI value                              | System One field                                  |
+| -------------------------------------- | ------------------------------------------------- |
+| `DeciderRequest.input` (text only)     | `state`                                           |
+| `question` and optional `instructions` | the `instructions` of the single question key `q` |
+| `DeciderOption.id`                     | the Choice option name                            |
+| `DeciderOption.description`            | the option's criterion (null when absent)         |
+| question type                          | `type`: `choice` or `noul`                        |
+
+`ChoiceQuestion` and `NoulQuestion` have no question-text field (only `type`, `instructions` and `criteria`), and the renderer writes `Question [<type>]:` and then `instructions` on the same line, never the question key.
+So the question must travel in `instructions`: it is the question alone when the SPI `instructions` is null, and otherwise the question, a blank line, and the SPI `instructions`.
+The key `q` carries no meaning for the model.
+A test sends two sessions that differ only in `question` and asserts that the rendered prompts differ.
 
 An image or audio input throws `DeciderUnsupportedException`, because the verdict model reads text only.
 A non-empty `DeciderInput.context` is already refused by core at 2.9.0, because decision-model deciders report `supportsContext: false`.
@@ -91,6 +95,9 @@ An `EdgeOneDecisionCalibration` subtype carries one question key's `CalibrationP
 On a hash mismatch, `createDecider` throws `ArgumentError`; this is stricter than `HybridRouter`, which falls back, because a decider has no remote path to fall back to.
 With a threshold, a Choice answer whose calibrated confidence is below it abstains with `AbstainReason.belowThreshold`, and its provenance carries that confidence as the signal with `AbstainSignalKind.topProbability`; the probabilities and ranking stay in the answer.
 An answer at or above the threshold chooses and carries the same signal, as the `DeciderAnswer` contract requires.
+A `thresholds.json` entry with `threshold: null` means reject every answer, including confidence 1 (`QuestionCalibration.accepts`), so a Choice session with that calibration always abstains with `AbstainReason.belowThreshold`.
+Its provenance must satisfy the contract that the signal is below the threshold; the implementation reports a threshold above 1 and a test asserts that the `DeciderAnswer` constructor accepts it.
+If the constructor refuses every such encoding, `createDecider` refuses a null-threshold calibration with `ArgumentError` instead, so no answer is ever accepted for that question.
 Any other `DecisionCalibration` subtype is refused with `ArgumentError`, as the SPI requires.
 
 ## Score
@@ -110,7 +117,7 @@ Opening that proposal is a separate step after this package works for Choice and
 
 ## Verification
 
-1. Package tests with a fake `SystemOneBackend` behind the session: every Choice and Noul mapping row, abstention with and without a threshold, hash mismatch, refused calibration subtype, image input, and each native status, all asserting a valid `DeciderAnswer`.
+1. Package tests with a fake `SystemOneBackend` behind the session: every Choice and Noul mapping row, the question carried in `instructions`, abstention with a threshold, with a null threshold and without calibration, hash mismatch, refused calibration subtype, image input, and each native status, all asserting a valid `DeciderAnswer`.
    A core test covers the new token-budget reason, and the existing native tests still pass.
 2. `describe` and `canHandle` tests: the pinned file name is claimed, any other name is not, and Score is not listed.
 3. A macOS integration test, gated on the pinned model file being present, that installs it through `flutter_edge_ai`, runs one Choice and one Noul `choose`, and compares the probabilities with `LocalEngine.evaluate` on the same request (exact match expected, same engine and settings).
