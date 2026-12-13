@@ -60,10 +60,19 @@ Correction (2026-12-13), from execution:
 
 Files: `lib/src/provider.dart`, `test/provider_test.dart` (paths relative to `packages/edge_one_flutter_edge_ai`).
 
-- [ ] Write failing tests: the spec helper builds a `DecisionModelSpec` from the manifest (`file`, `source`, `expectedSize: bytes`); `canHandle` accepts that file name and rejects others; `describe` lists `{choice, noul}`, `{cpu}`, `maxOptions: 26` and `maxInputTokens` equal to `limits.n_ctx`, and never Score.
-- [ ] Write failing tests for `createModel`: a file with the wrong size or SHA-256 throws `DeciderUnsupportedException` and opens no engine; a matching file builds `VerifiedModel(file, manifest)` and calls an injected engine opener.
-- [ ] Implement `EdgeOneDecisionModelProvider` and an `EdgeOneDecisionModel` whose engine opener defaults to `LocalEngine.open` and is injectable for tests.
-- [ ] Run the package tests and `flutter analyze`.
+- [x] Write failing tests: the spec helper builds a `DecisionModelSpec` from the manifest (`file`, `source`, `expectedSize: bytes`); `canHandle` accepts that file name and rejects others; `describe` lists `{choice, noul}`, `{cpu}`, `maxOptions: 26` and `maxInputTokens` equal to `limits.n_ctx`, and never Score.
+- [x] Write failing tests for `createModel`: a file with the wrong size or SHA-256 throws `DeciderUnsupportedException` and opens no engine; a matching file builds `VerifiedModel(file, manifest)` and calls an injected engine opener.
+- [x] Implement `EdgeOneDecisionModelProvider` and an `EdgeOneDecisionModel` whose engine opener defaults to `LocalEngine.open` and is injectable for tests.
+- [x] Run the package tests and `flutter analyze`.
+
+Correction (2026-12-13), from execution:
+
+- `canHandle` and `describe` are synchronous and the bundled manifest loads asynchronously, so the provider takes a `ModelManifest` in its constructor; `EdgeOneDecisionModelProvider.load()` reads the bundled one. The spec's `EdgeOneDecisionModelProvider()` without arguments is not possible.
+- `LocalEngine` has a private constructor, so the injectable opener returns a `DecisionEngine` (a `SystemOneBackend` with `dispose`); the default wraps `LocalEngine.open`.
+- `maxOptions` comes from the manifest's `limits.max_options` (26), the cap the core enforces.
+- Until Task 4, `openSession` throws `DeciderUnsupportedException`, which core rethrows without closing the model.
+- The package now depends on `crypto` for the digest and has `test` as a dev dependency; `pubspec.lock` did not change.
+- Files outside the list also changed: `lib/edge_one_flutter_edge_ai.dart` exports `src/provider.dart` so that apps can register the provider, the package `README.md` describes the provider and the CMake requirement of its tests in place of the scaffold sentence, and the root `.gitignore` ignores `packages/edge_one_flutter_edge_ai/build/`, because `flutter test` writes JSON files there that `trunk check --all` reports.
 
 ## Task 4: session mapping
 
