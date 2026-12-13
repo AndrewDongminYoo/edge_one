@@ -174,7 +174,13 @@ final class _Worker {
     final completer = _pending.remove(id);
     if (completer == null) return;
     if (data['status'] != null) {
-      completer.completeError(LocalEngineException(data['status'] as int));
+      completer.completeError(
+        LocalEngineException(
+          data['status'] as int,
+          // The reason crosses the isolate by enum name, never by index.
+          reason: LocalFailureReason.values.asNameMap()[data['reason']],
+        ),
+      );
     } else {
       completer.complete(data['value']);
     }
@@ -266,7 +272,11 @@ void _workerMain(Map<String, Object?> configuration) {
       }
       reply.send({'id': id, 'value': result});
     } catch (error) {
-      reply.send({'id': id, 'status': _status(error)});
+      reply.send({
+        'id': id,
+        'status': _status(error),
+        'reason': error is LocalEngineException ? error.reason?.name : null,
+      });
     } finally {
       if (data['command'] == 'close' || data['command'] == 'stop') {
         commands.close();

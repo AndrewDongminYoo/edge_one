@@ -32,10 +32,16 @@ Each `DecisionSession` turns one `DeciderRequest` into a single-question `System
 
 Files: `packages/edge_one_core/src/core.hpp`, `src/api.cpp`, `src/renderer.cpp`, `src/scorer.cpp`, `tests/api_test.cpp`; `packages/edge_one_flutter/lib/src/native_api.dart`, `lib/src/local_exception.dart`, `test/native_engine_test.dart`.
 
-- [ ] Write a failing core test: a request whose rendered input exceeds `limits.n_ctx` returns status 422 and an error object with `"reason": "token_budget"`, and an ordinary invalid request returns 422 without that reason.
-- [ ] Give `Error` an optional reason, write it in `failure()` only when set, and set it at the two budget throws in `renderer.cpp` and `scorer.cpp`.
-- [ ] Write a failing Flutter test: on a non-200 status, `native_api.dart` reads only `error.reason` from the owned result, frees it with `eo_free`, and throws `LocalEngineException` with a `LocalFailureReason.tokenBudget` value; the native message is not retained.
-- [ ] Implement it, then run `bash tools/test_ffi_lifecycle.sh` (CTest and the Flutter suite) and `dart analyze`.
+- [x] Write a failing core test: a request whose rendered input exceeds `limits.n_ctx` returns status 422 and an error object with `"reason": "token_budget"`, and an ordinary invalid request returns 422 without that reason.
+- [x] Give `Error` an optional reason, write it in `failure()` only when set, and set it at the two budget throws in `renderer.cpp` and `scorer.cpp`.
+- [x] Write a failing Flutter test: on a non-200 status, `native_api.dart` reads only `error.reason` from the owned result, frees it with `eo_free`, and throws `LocalEngineException` with a `LocalFailureReason.tokenBudget` value; the native message is not retained.
+- [x] Implement it, then run `bash tools/test_ffi_lifecycle.sh` (CTest and the Flutter suite) and `dart analyze`.
+
+Correction (2026-12-13), from execution:
+
+- The scorer had one combined throw for the budget and for structural faults, plus a second combined check for the prefix. Both were split, so three sites carry the reason and structural 422s carry none; `tests/scorer_test.cpp` checks this, because `api_test.cpp` cannot reach the scorer.
+- `lib/src/native_engine.dart` also changed: the worker isolate sent only the status, so the reason now crosses the isolate by enum name.
+- `include/edge_one.h` and the core `README.md` document the optional `reason` key.
 
 ## Task 2: package scaffold and dependency
 

@@ -58,9 +58,18 @@ int main(int argc, char **argv) {
     eo_engine *engine = new eo_engine(manifest, std::make_unique<TestBackend>(probe));
     result = eo_evaluate(engine, "{", &status);
     CHECK(status == 422 && result != nullptr);
+    CHECK(!Json::parse(result)["error"].contains("reason"));
     eo_free(result);
     result = eo_evaluate(engine, nullptr, &status);
     CHECK(status == 422 && result != nullptr);
+    CHECK(!Json::parse(result)["error"].contains("reason"));
+    eo_free(result);
+    // The test backend encodes one token per byte, so this state exceeds n_ctx.
+    auto oversized = Json::parse(request);
+    oversized["state"] = std::string(static_cast<size_t>(manifest.n_ctx) + 1, 'x');
+    result = eo_evaluate(engine, oversized.dump().c_str(), &status);
+    CHECK(status == 422 && result != nullptr);
+    CHECK(Json::parse(result)["error"]["reason"] == "token_budget");
     eo_free(result);
     eo_cancel(engine); // Idle cancellation must not poison the next call.
     char *first = eo_evaluate(engine, request, &status);

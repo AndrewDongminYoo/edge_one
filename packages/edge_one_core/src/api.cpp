@@ -15,12 +15,15 @@ char *owned(const char *value) noexcept {
 
 char *owned(const std::string &value) noexcept { return owned(value.c_str()); }
 
-char *failure(int32_t code, const char *message, int32_t *status) noexcept {
+char *failure(int32_t code, const char *message, int32_t *status,
+              const char *reason = nullptr) noexcept {
   if (status)
     *status = code;
   try {
-    auto *result =
-        owned(edge_one::Json({{"error", {{"status", code}, {"message", message}}}}).dump());
+    edge_one::Json error = {{"status", code}, {"message", message}};
+    if (reason)
+      error["reason"] = reason;
+    auto *result = owned(edge_one::Json({{"error", std::move(error)}}).dump());
     if (!result && status)
       *status = EO_STATUS_UNAVAILABLE;
     return result;
@@ -105,7 +108,7 @@ char *eo_evaluate(eo_engine *engine, const char *request_json, int32_t *status) 
       *status = EO_STATUS_OK;
     return result;
   } catch (const edge_one::Error &error) {
-    return failure(error.status, error.what(), status);
+    return failure(error.status, error.what(), status, error.reason);
   } catch (const std::bad_alloc &) {
     return failure(EO_STATUS_UNAVAILABLE, "Insufficient evaluation memory", status);
   } catch (const std::exception &) {

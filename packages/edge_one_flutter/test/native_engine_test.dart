@@ -17,10 +17,24 @@ const requestJson =
     '{"state":"synthetic","model":"test","questions":'
     '{"q":{"type":"choice","criteria":{"a":null,"b":null}}}}';
 
+// The test backend encodes one token per byte; 2048 is limits.n_ctx.
+final oversizedRequestJson = jsonEncode(
+  (jsonDecode(requestJson) as Map<String, Object?>)..['state'] = 'x' * 2049,
+);
+
 Matcher statusIs(int value) => isA<LocalEngineException>().having(
   (error) => error.statusCode,
   'native status',
   value,
+);
+
+Matcher reasonIs(int status, LocalFailureReason? reason) => allOf(
+  statusIs(status),
+  isA<LocalEngineException>().having(
+    (error) => error.reason,
+    'failure reason',
+    reason,
+  ),
 );
 
 void main() {
@@ -289,6 +303,31 @@ void main() {
     expect(read(3), 0);
   });
 
+  test('token-budget 422 carries only the reason across the isolate', () async {
+    final engine = await open();
+    await expectLater(
+      engine.evaluate(oversizedRequestJson),
+      throwsA(reasonIs(422, LocalFailureReason.tokenBudget)),
+    );
+    await expectLater(engine.evaluate('{'), throwsA(reasonIs(422, null)));
+    expect(read(3), 0);
+  });
+
+  for (final mode in [7, 8]) {
+    test(
+      'unreadable error buffer in mode $mode keeps 422 without reason',
+      () async {
+        reset(mode);
+        final engine = await open();
+        // Native writes the token-budget reason; the probe swaps the buffer.
+        await expectLater(
+          engine.evaluate(oversizedRequestJson),
+          throwsA(reasonIs(422, null)),
+        );
+      },
+    );
+  }
+
   for (final (mode, status) in [(2, 500), (3, 503), (6, 503), (7, 500)]) {
     test('native mode $mode maps status $status and frees output', () async {
       reset(mode);
@@ -383,5 +422,18 @@ void main() {
     ]) {
       expect(LocalEngineException(code).kind, kind);
     }
+  });
+
+  test('the reason is optional and shown without native text', () {
+    expect(const LocalEngineException(422).reason, isNull);
+    const error = LocalEngineException(
+      422,
+      reason: LocalFailureReason.tokenBudget,
+    );
+    expect(error.kind, LocalStatusKind.invalidRequest);
+    expect(
+      error.toString(),
+      'LocalEngineException: 422 (invalidRequest, tokenBudget)',
+    );
   });
 }

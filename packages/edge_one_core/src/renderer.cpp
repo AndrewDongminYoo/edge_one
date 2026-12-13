@@ -79,7 +79,7 @@ RenderedRequest render_request(const Json &request, const Manifest &manifest,
   const auto budget = static_cast<size_t>(manifest.n_ctx);
   auto count = [&](size_t size) {
     if (size > budget - result.input_tokens)
-      throw Error(422, "Rendered input exceeds token budget");
+      throw Error(422, "Rendered input exceeds token budget", token_budget_reason);
     result.input_tokens += size;
   };
   auto encode_prefix = [&](const std::string &piece) {
