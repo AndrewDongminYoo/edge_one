@@ -11,6 +11,7 @@ Every answer reports its highest probability as the `topProbability` abstain sig
 The design is in `docs/specs/2026-12-13-flutter-edge-ai-decision-provider.md`.
 
 The `flutter_edge_ai` constraint is `>=2.9.0 <2.10.0` because the SPI is `@experimental` and can change in a minor release.
+The weekly workflow `.github/workflows/flutter-edge-ai-drift.yml` runs `tools/check_flutter_edge_ai_drift.sh`, which runs the package tests in a scratch copy of the workspace with `flutter_edge_ai` overridden to the newest published version; a failure is the signal to review the SPI before widening the constraint.
 The package is workspace-only, as declared by `publish_to: none`.
 
 ## Verification
