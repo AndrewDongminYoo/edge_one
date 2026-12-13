@@ -22,7 +22,7 @@ Goals:
 
 - `FlutterEdgeAi.initialize(decisionModels: [EdgeOneDecisionModelProvider()])` makes the pinned edge_one model installable and usable as a `flutter_edge_ai` decision model.
 - `createDecider` with `DeciderQuestionType.choice` or `noul` returns a `Decider` whose `choose` runs edge_one's native scorer and returns a valid `DeciderAnswer`.
-- Answers carry probabilities, a confidence and a ranked list for Choice, and P(yes) for Noul, computed the same way as `LocalEngine.evaluate`.
+- Answers carry probabilities, a confidence and a ranked list for Choice, and P(yes) for Noul, computed the same way as `LocalEngine.evaluate`; a Choice session with a fitted calibration rescales them first (see [Calibration and abstention](#calibration-and-abstention)).
 
 Non-goals:
 
@@ -93,11 +93,19 @@ The mapping is tested against that constructor for every case, not only against 
 `DecisionCalibration.fromModel()` uses the temperature from the pinned readout manifest and never abstains.
 An `EdgeOneDecisionCalibration` subtype carries one question key's `CalibrationProfile` entry (temperature and threshold) from `thresholds.json`, with the model hash.
 On a hash mismatch, `createDecider` throws `ArgumentError`; this is stricter than `HybridRouter`, which falls back, because a decider has no remote path to fall back to.
-With a threshold, a Choice answer whose calibrated confidence is below it abstains with `AbstainReason.belowThreshold`, and its provenance carries that confidence as the signal with `AbstainSignalKind.topProbability`; the probabilities and ranking stay in the answer.
+The session first rescales the engine's probabilities with the entry's temperature (`calibrateProbabilities`), and the answer's probabilities, ranking and confidence come from the rescaled distribution.
+It repeats the steps that `edge-one-calibrate` used to compute the stored threshold, in the same order (sorted option ids, normalization at temperature 1, then the fitted temperature), so an observed confidence equal to the threshold passes it with the same double.
+`HybridRouter` applies the same rescaling only to compute its gate confidence and leaves the answer's probabilities unchanged; the decider puts the rescaled distribution in the answer because `flutter_edge_ai`'s own `OptionScoringDecider` reports its temperature-scaled probabilities as the answer.
+Without a fitted calibration the engine's probabilities pass through unchanged.
+With a threshold, a Choice answer whose calibrated confidence is below it abstains with `AbstainReason.belowThreshold`; the probabilities and ranking stay in the answer.
+The provenance carries the highest calibrated probability as the signal with `AbstainSignalKind.topProbability`, which `flutter_edge_ai` 2.9.0 defines as that probability, not as the normalized confidence.
+The fitted threshold is on the normalized confidence `(K · pmax − 1) / (K − 1)`, which rises with pmax for a fixed K, so the provenance reports the equivalent threshold `(t · (K − 1) + 1) / K` on the top probability.
+The session decides with `QuestionCalibration.accepts` on the calibrated confidence; where rounding puts the top probability on the other side of that threshold, the reported threshold moves by the rounding difference only, so the `DeciderAnswer` checks agree with the decision.
 An answer at or above the threshold chooses and carries the same signal, as the `DeciderAnswer` contract requires.
+Every answer, including one with `DecisionCalibration.fromModel()` and a Noul answer, reports the signal; only a fitted Choice answer reports a threshold.
 A `thresholds.json` entry with `threshold: null` means reject every answer, including confidence 1 (`QuestionCalibration.accepts`), so a Choice session with that calibration always abstains with `AbstainReason.belowThreshold`.
-Its provenance must satisfy the contract that the signal is below the threshold; the implementation reports a threshold above 1 and a test asserts that the `DeciderAnswer` constructor accepts it.
-If the constructor refuses every such encoding, `createDecider` refuses a null-threshold calibration with `ArgumentError` instead, so no answer is ever accepted for that question.
+Its provenance reports the threshold 2, above every probability; a test asserts that the `DeciderAnswer` constructor accepts that encoding, which it does at 2.9.0.
+A Noul answer never abstains, so `createDecider` refuses an `EdgeOneDecisionCalibration` for a Noul question with `ArgumentError` instead of dropping its threshold; so does an entry fitted for another question type.
 Any other `DecisionCalibration` subtype is refused with `ArgumentError`, as the SPI requires.
 
 ## Score
@@ -120,7 +128,7 @@ Opening that proposal is a separate step after this package works for Choice and
 1. Package tests with a fake `SystemOneBackend` behind the session: every Choice and Noul mapping row, the question carried in `instructions`, abstention with a threshold, with a null threshold and without calibration, hash mismatch, refused calibration subtype, image input, and each native status, all asserting a valid `DeciderAnswer`.
    A core test covers the new token-budget reason, and the existing native tests still pass.
 2. `describe` and `canHandle` tests: the pinned file name is claimed, any other name is not, and Score is not listed.
-3. A macOS integration test, gated on the pinned model file being present, that installs it through `flutter_edge_ai`, runs one Choice and one Noul `choose`, and compares the probabilities with `LocalEngine.evaluate` on the same request (exact match expected, same engine and settings).
+3. A macOS integration test, gated on the pinned model file being present, that installs it through `flutter_edge_ai`, runs one Choice and one Noul `choose`, and compares the probabilities with `LocalEngine.evaluate` on the same request (exact match expected, same engine and settings, with `DecisionCalibration.fromModel()` so no fitted temperature rescales the answer).
 4. The scheduled upstream-drift CI job from [Package and dependency](#package-and-dependency).
 5. `dart format`, `flutter analyze` and the existing workspace gates pass.
 
