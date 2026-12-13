@@ -112,10 +112,26 @@ Correction (2026-12-13), from execution:
 
 Files: `lib/src/calibration.dart`, `test/calibration_test.dart`.
 
-- [ ] Write failing tests: `DecisionCalibration.fromModel()` uses the manifest temperature and never abstains; `EdgeOneDecisionCalibration` with a threshold abstains below it with `AbstainReason.belowThreshold` and `AbstainSignalKind.topProbability`, and chooses at or above it with the same signal; a hash mismatch throws `ArgumentError` from `createDecider`; another calibration subtype throws `ArgumentError`.
-- [ ] Write a test that builds a null-threshold abstention with a reported threshold above 1 through the `DeciderAnswer` constructor.
+- [x] Write failing tests: `DecisionCalibration.fromModel()` uses the manifest temperature and never abstains; `EdgeOneDecisionCalibration` with a threshold abstains below it with `AbstainReason.belowThreshold` and `AbstainSignalKind.topProbability`, and chooses at or above it with the same signal; a hash mismatch throws `ArgumentError` from `createDecider`; another calibration subtype throws `ArgumentError`.
+- [x] Write a test that builds a null-threshold abstention with a reported threshold above 1 through the `DeciderAnswer` constructor.
       If the constructor accepts it, a null-threshold session always abstains; if it refuses every such encoding, `createDecider` refuses the calibration. Record which branch held in the commit message and in the spec's Calibration section.
-- [ ] Implement the calibration subtype and the abstain rule, then run the package tests.
+- [x] Implement the calibration subtype and the abstain rule, then run the package tests.
+
+Correction (2026-12-13), from execution:
+
+- The abstain signal is the highest calibrated probability, as `flutter_edge_ai` 2.9.0 defines `AbstainSignalKind.topProbability` (`lib/src/decision/decider.dart`), as `InferenceDeciderCalibration.abstainBelow` describes it, and as `OptionScoringDecider` reports it (`abstainSignal: p[top]`).
+  Reporting the normalized confidence under that kind would misreport it: two options at 0.6 and 0.4 would report 0.2.
+  The `thresholds.json` threshold stays on the normalized confidence; for a fixed option count the confidence rises with the top probability, so the session reports the equivalent top-probability threshold `(t · (K − 1) + 1) / K` and makes the same decision as `QuestionCalibration.accepts`.
+  The session decides with `accepts` on the calibrated confidence.
+  The top-probability threshold and the confidence round differently, so at the exact boundary the top probability can fall on the other side of the threshold than `accepts` decided, for example (0.6, 0.4) at threshold 0.2; there the reported threshold moves by that rounding difference only, to the signal for a choice and to the next double above it for an abstention, so the `DeciderAnswer` checks agree with the decision.
+  The spec's Calibration section now says this.
+- The null-threshold branch that held: the `DeciderAnswer` constructor accepts a `belowThreshold` abstention whose threshold is above 1, so a null-threshold session reports the threshold 2 and always abstains.
+- `EdgeOneDecisionCalibration` takes a `QuestionCalibration` and the model hash, or reads both from a `CalibrationProfile` with `fromProfile`.
+  Its temperature rescales the engine's probabilities with `calibrateProbabilities`, as `HybridRouter` does, and the answer carries the rescaled probabilities and their confidence.
+- `createDecider` refuses it with `ArgumentError`, and keeps the model open, for another model hash, an entry fitted for another question type, and a Noul question, which cannot abstain under the SPI.
+- Every answer now reports the top-probability signal, including `fromModel` and Noul answers, as `OptionScoringDecider` does; only a fitted Choice answer reports a threshold.
+  The Task 4 tests that expected no signal changed accordingly.
+- Files outside the list also changed: `lib/src/session.dart` applies the rule, `lib/src/provider.dart` passes the verified hash to the session, `lib/edge_one_flutter_edge_ai.dart` exports the calibration, the shared test fakes moved from `test/session_test.dart` to `test/fixtures.dart`, and the package `README.md` describes the calibration.
 
 ## Task 6: real-model check on macOS
 

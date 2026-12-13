@@ -1,11 +1,13 @@
 // ignore_for_file: experimental_member_use, invalid_use_of_internal_member
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:edge_one_flutter/edge_one_flutter.dart';
+import 'package:edge_one_flutter_edge_ai/edge_one_flutter_edge_ai.dart';
 import 'package:flutter_edge_ai/engine.dart';
 
 const revision = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -49,3 +51,67 @@ InstallationFiles installation(String filename, String path) =>
     );
 
 const runtimeConfig = RuntimeConfig(maxTokens: 0, modelPath: '');
+
+/// Records each request as `LocalEngine.evaluate` sees it (after a JSON
+/// round trip) and answers with [reply], checked as `LocalEngine` checks it.
+final class RecordingEngine implements DecisionEngine {
+  RecordingEngine(this.reply);
+
+  SystemOneAnswer Function(SystemOneRequest request) reply;
+  final requests = <SystemOneRequest>[];
+  var disposed = 0;
+  var cancels = 0;
+
+  /// When set, an evaluation waits here until [cancel] fails it with 499, as
+  /// a blocking native evaluation does.
+  Completer<void>? gate;
+
+  /// Completes when an evaluation has started waiting at [gate].
+  final entered = Completer<void>();
+
+  @override
+  Future<SystemOneResponse> evaluate(SystemOneRequest request) async {
+    final snapshot = SystemOneJson.decodeRequest(
+      SystemOneJson.encodeRequest(request),
+    );
+    requests.add(snapshot);
+    if (gate case final waiting?) {
+      entered.complete();
+      await waiting.future;
+    }
+    final response = SystemOneResponse(
+      model: snapshot.model,
+      answers: {
+        for (final key in snapshot.questions.keys) key: reply(snapshot),
+      },
+      usage: const Usage(inputTokens: 1, outputTokens: 0),
+    );
+    SystemOneJson.checkAnswers(snapshot.questions, response);
+    return response;
+  }
+
+  @override
+  Future<void> cancel() async {
+    cancels++;
+    final waiting = gate;
+    if (waiting != null && !waiting.isCompleted) {
+      waiting.completeError(const LocalEngineException(499));
+    }
+  }
+
+  @override
+  Future<void> dispose() async => disposed++;
+}
+
+final class OtherCalibration extends DecisionCalibration {
+  const OtherCalibration();
+}
+
+ChoiceAnswer choiceAnswer(Map<String, num> probabilities, num confidence) {
+  final top = probabilities.entries.reduce((a, b) => b.value > a.value ? b : a);
+  return ChoiceAnswer(
+    choice: top.key,
+    probabilities: probabilities,
+    confidence: confidence,
+  );
+}
