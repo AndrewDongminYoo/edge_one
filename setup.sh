@@ -85,7 +85,9 @@ flutter_sha256=6ea2d806fd57269ae783e6788e2a81fc26eaad782f1e0d0ff38623bb765ff9f5
 flutter_home=.cache/flutter/${flutter_version}
 
 install_flutter_sdk() {
-	if [[ $(uname -m) != x86_64 ]]; then
+	local machine
+	machine=$(uname -m)
+	if [[ ${machine} != x86_64 ]]; then
 		echo 'missing flutter: the pinned Linux archive requires x86_64' >&2
 		exit 1
 	fi
