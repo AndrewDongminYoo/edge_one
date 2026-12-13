@@ -10,3 +10,4 @@ __pycache__/
 /packages/edge_one_flutter/build/
 /packages/edge_one_flutter/example/asset_host/build/
 /packages/edge_one_flutter/example/asset_host/pubspec.lock
+/packages/edge_one_flutter_edge_ai/build/

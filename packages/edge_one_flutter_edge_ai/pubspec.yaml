@@ -6,8 +6,11 @@ environment:
   sdk: ^3.10.0
 resolution: workspace
 dependencies:
+  crypto: ^3.0.8
   edge_one: 0.0.1
   edge_one_flutter: 0.0.1
   flutter:
     sdk: flutter
   flutter_edge_ai: ">=2.9.0 <2.10.0"
+dev_dependencies:
+  test: ^1.33.0
