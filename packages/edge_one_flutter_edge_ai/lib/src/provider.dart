@@ -84,7 +84,13 @@ final class EdgeOneDecisionModelProvider extends DecisionModelProvider {
       );
     }
     final engine = await _openEngine(VerifiedModel(file, manifest));
-    return EdgeOneDecisionModel._(spec, _description(), engine, manifest.id);
+    return EdgeOneDecisionModel._(
+      spec,
+      _description(),
+      engine,
+      manifest.id,
+      manifest.sha256,
+    );
   }
 
   void _checkClaimed(DecisionModelSpec spec) {
@@ -123,6 +129,7 @@ final class EdgeOneDecisionModel extends DecisionModel {
     this.description,
     this._engine,
     this._modelId,
+    this._modelSha256,
   );
 
   @override
@@ -139,6 +146,9 @@ final class EdgeOneDecisionModel extends DecisionModel {
   /// The `model` field of the requests that its sessions send.
   final String _modelId;
 
+  /// The verified SHA-256 that an `EdgeOneDecisionCalibration` must name.
+  final String _modelSha256;
+
   @override
   PreferredBackend get activeBackend => PreferredBackend.cpu;
 
@@ -149,6 +159,7 @@ final class EdgeOneDecisionModel extends DecisionModel {
         engine: _engine,
         lease: _lease,
         model: _modelId,
+        modelSha256: _modelSha256,
         maxInputTokens: description.maxInputTokens,
       );
 

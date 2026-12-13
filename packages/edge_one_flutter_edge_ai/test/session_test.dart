@@ -11,70 +11,6 @@ import 'package:test/test.dart';
 
 import 'fixtures.dart';
 
-/// Records each request as `LocalEngine.evaluate` sees it (after a JSON
-/// round trip) and answers with [reply], checked as `LocalEngine` checks it.
-final class RecordingEngine implements DecisionEngine {
-  RecordingEngine(this.reply);
-
-  SystemOneAnswer Function(SystemOneRequest request) reply;
-  final requests = <SystemOneRequest>[];
-  var disposed = 0;
-  var cancels = 0;
-
-  /// When set, an evaluation waits here until [cancel] fails it with 499, as
-  /// a blocking native evaluation does.
-  Completer<void>? gate;
-
-  /// Completes when an evaluation has started waiting at [gate].
-  final entered = Completer<void>();
-
-  @override
-  Future<SystemOneResponse> evaluate(SystemOneRequest request) async {
-    final snapshot = SystemOneJson.decodeRequest(
-      SystemOneJson.encodeRequest(request),
-    );
-    requests.add(snapshot);
-    if (gate case final waiting?) {
-      entered.complete();
-      await waiting.future;
-    }
-    final response = SystemOneResponse(
-      model: snapshot.model,
-      answers: {
-        for (final key in snapshot.questions.keys) key: reply(snapshot),
-      },
-      usage: const Usage(inputTokens: 1, outputTokens: 0),
-    );
-    SystemOneJson.checkAnswers(snapshot.questions, response);
-    return response;
-  }
-
-  @override
-  Future<void> cancel() async {
-    cancels++;
-    final waiting = gate;
-    if (waiting != null && !waiting.isCompleted) {
-      waiting.completeError(const LocalEngineException(499));
-    }
-  }
-
-  @override
-  Future<void> dispose() async => disposed++;
-}
-
-final class OtherCalibration extends DecisionCalibration {
-  const OtherCalibration();
-}
-
-ChoiceAnswer choiceAnswer(Map<String, num> probabilities, num confidence) {
-  final top = probabilities.entries.reduce((a, b) => b.value > a.value ? b : a);
-  return ChoiceAnswer(
-    choice: top.key,
-    probabilities: probabilities,
-    confidence: confidence,
-  );
-}
-
 void main() {
   late Directory temp;
   late ModelManifest manifest;
@@ -221,8 +157,8 @@ void main() {
       final provenance = answer.provenance;
       expect(provenance.method, DeciderMethod.crossEncoder);
       expect(provenance.threshold, isNull);
-      expect(provenance.abstainSignal, isNull);
-      expect(provenance.abstainSignalKind, isNull);
+      expect(provenance.abstainSignal, 0.7);
+      expect(provenance.abstainSignalKind, AbstainSignalKind.topProbability);
     });
 
     test(
@@ -289,7 +225,11 @@ void main() {
       expect([for (final r in answer.ranked) r.id], ['yes', 'no']);
       expect(answer.confidence, isNull);
       expect(answer.provenance.threshold, isNull);
-      expect(answer.provenance.abstainSignal, isNull);
+      expect(answer.provenance.abstainSignal, 0.8);
+      expect(
+        answer.provenance.abstainSignalKind,
+        AbstainSignalKind.topProbability,
+      );
       expect(answer.abstainReason, isNull);
     });
 

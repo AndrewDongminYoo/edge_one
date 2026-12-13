@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:edge_one_flutter/edge_one_flutter.dart';
 import 'package:flutter_edge_ai/engine.dart';
 
+import 'calibration.dart';
 import 'provider.dart' show DecisionEngine;
 
 /// The native engine was already evaluating another request (status 409).
@@ -73,21 +74,53 @@ final class _CancelWatch {
 /// The session borrows the engine; the model disposes it.
 final class EdgeOneDecisionSession implements DecisionSession {
   /// Throws [ArgumentError] for a calibration other than
-  /// [DecisionCalibration.fromModel], and [DeciderUnsupportedException] for a
-  /// question type other than Choice or Noul.
+  /// [DecisionCalibration.fromModel] and a Choice
+  /// [EdgeOneDecisionCalibration] fitted on [modelSha256], and
+  /// [DeciderUnsupportedException] for a question type other than Choice or
+  /// Noul.
   factory EdgeOneDecisionSession(
     DecisionSessionRequest request, {
     required DecisionEngine engine,
     required EngineLease lease,
     required String model,
+    required String modelSha256,
     required int maxInputTokens,
   }) {
-    if (request.calibration is! ModelDecisionCalibration) {
-      throw ArgumentError.value(
-        request.calibration,
-        'calibration',
-        'edge_one supports only DecisionCalibration.fromModel()',
-      );
+    final QuestionCalibration? calibration;
+    switch (request.calibration) {
+      case ModelDecisionCalibration():
+        calibration = null;
+      case EdgeOneDecisionCalibration(:final question, modelSha256: final hash):
+        if (hash != modelSha256) {
+          throw ArgumentError.value(
+            request.calibration,
+            'calibration',
+            'was fitted on the model $hash, not on $modelSha256',
+          );
+        }
+        if (!identical(request.questionType, DeciderQuestionType.choice)) {
+          throw ArgumentError.value(
+            request.calibration,
+            'calibration',
+            'applies to choice questions only: a '
+                '${request.questionType.name} answer never abstains',
+          );
+        }
+        if (question.type != DeciderQuestionType.choice.name) {
+          throw ArgumentError.value(
+            request.calibration,
+            'calibration',
+            'was fitted for a ${question.type} question, not a choice one',
+          );
+        }
+        calibration = question;
+      default:
+        throw ArgumentError.value(
+          request.calibration,
+          'calibration',
+          'edge_one supports only DecisionCalibration.fromModel() and '
+              'EdgeOneDecisionCalibration',
+        );
     }
     final instructions = switch (request.instructions) {
       null || '' => request.question,
@@ -109,9 +142,15 @@ final class EdgeOneDecisionSession implements DecisionSession {
         '${request.questionType.name}.',
       );
     }
-    return EdgeOneDecisionSession._(engine, lease, model, maxInputTokens, [
-      for (final option in request.options) option.id,
-    ], question);
+    return EdgeOneDecisionSession._(
+      engine,
+      lease,
+      model,
+      maxInputTokens,
+      [for (final option in request.options) option.id],
+      question,
+      calibration,
+    );
   }
 
   EdgeOneDecisionSession._(
@@ -121,6 +160,7 @@ final class EdgeOneDecisionSession implements DecisionSession {
     this._maxInputTokens,
     this._optionIds,
     this._question,
+    this._calibration,
   );
 
   /// The key of the single question. It carries no meaning for the model:
@@ -139,6 +179,10 @@ final class EdgeOneDecisionSession implements DecisionSession {
   final int _maxInputTokens;
   final List<String> _optionIds;
   final SystemOneQuestion _question;
+
+  /// The fitted temperature and threshold of a Choice session; null for
+  /// [DecisionCalibration.fromModel], which never abstains.
+  final QuestionCalibration? _calibration;
   var _closed = false;
 
   /// This session's running call, so that [close] stops only this session's
@@ -208,31 +252,23 @@ final class EdgeOneDecisionSession implements DecisionSession {
     }
     stopwatch.stop();
     // The engine renders, prefills and scores in one call, so its whole time
-    // is the score time. No answer reports an abstain signal until a
-    // threshold calibration exists (Task 5).
-    final provenance = DeciderProvenance(
-      method: DeciderMethod.crossEncoder,
-      calibration: 'supplied',
-      encodeTime: Duration.zero,
-      scoreTime: stopwatch.elapsed,
-    );
+    // is the score time.
+    final scoreTime = stopwatch.elapsed;
     return switch ((_question, response.answers[questionKey])) {
       (
         ChoiceQuestion(),
         ChoiceAnswer(:final probabilities, :final confidence),
       ) =>
-        _ranked(
-          ids: _optionIds,
-          probabilities: {
+        _choice(
+          {
             for (final id in _optionIds)
               id:
                   probabilities[id]?.toDouble() ??
                   (throw StateError('The engine gave no probability for $id.')),
           },
+          confidence.toDouble(),
           topK: request.topK,
-          questionType: DeciderQuestionType.choice,
-          confidence: _optionIds.length < 2 ? null : confidence.toDouble(),
-          provenance: provenance,
+          scoreTime: scoreTime,
         ),
       (NoulQuestion(), NoulAnswer(:final noul)) => _ranked(
         ids: const ['no', 'yes'],
@@ -240,7 +276,9 @@ final class EdgeOneDecisionSession implements DecisionSession {
         topK: request.topK,
         questionType: DeciderQuestionType.noul,
         confidence: null,
-        provenance: provenance,
+        threshold: null,
+        abstains: false,
+        scoreTime: scoreTime,
       ),
       (_, final other) => throw StateError(
         'The engine answered a ${_question.runtimeType} with $other.',
@@ -257,15 +295,73 @@ final class EdgeOneDecisionSession implements DecisionSession {
     actualTokens: _maxInputTokens + 1,
   );
 
-  /// The answer that chooses the most probable of [ids]; on a tie the id
-  /// listed first.
+  /// The Choice answer over the engine's [probabilities], in option order.
+  ///
+  /// Without a fitted calibration they and the engine's [confidence] pass
+  /// through, and the answer never abstains. With one, its temperature
+  /// rescales them, the confidence is recomputed from the result,
+  /// `QuestionCalibration.accepts` on that confidence decides whether the
+  /// answer abstains, and the fitted threshold becomes the equivalent
+  /// `topProbability` threshold.
+  DeciderAnswer _choice(
+    Map<String, double> probabilities,
+    double confidence, {
+    required int topK,
+    required Duration scoreTime,
+  }) {
+    final n = _optionIds.length;
+    final calibration = _calibration;
+    if (calibration == null) {
+      return _ranked(
+        ids: _optionIds,
+        probabilities: probabilities,
+        topK: topK,
+        questionType: DeciderQuestionType.choice,
+        confidence: n < 2 ? null : confidence,
+        threshold: null,
+        abstains: false,
+        scoreTime: scoreTime,
+      );
+    }
+    // `edge-one-calibrate` stores an observed confidence as the threshold.
+    // It computes the confidence over the sorted option ids, normalized at
+    // temperature 1 and then scaled. The same steps in the same order give
+    // the same doubles here, so that confidence passes its own threshold.
+    final sorted = [..._optionIds]..sort();
+    final scaled = calibrateProbabilities(
+      calibrateProbabilities([for (final id in sorted) probabilities[id]!], 1),
+      calibration.temperature,
+    );
+    final scaledById = {for (var i = 0; i < n; i++) sorted[i]: scaled[i]};
+    final calibrated = distributionConfidence(scaled);
+    return _ranked(
+      ids: _optionIds,
+      probabilities: {for (final id in _optionIds) id: scaledById[id]!},
+      topK: topK,
+      questionType: DeciderQuestionType.choice,
+      confidence: n < 2 ? null : calibrated,
+      threshold: topProbabilityThreshold(calibration.threshold, n),
+      abstains: !calibration.accepts(calibrated),
+      scoreTime: scoreTime,
+    );
+  }
+
+  /// The answer whose signal is the highest of [probabilities]
+  /// (`AbstainSignalKind.topProbability`, as `flutter_edge_ai` defines it).
+  /// It abstains with `AbstainReason.belowThreshold` when [abstains], and
+  /// otherwise chooses the most probable of [ids]; on a tie the id listed
+  /// first. [abstains] is true only with a [threshold], and the provenance
+  /// reports that threshold as [agreeingThreshold] gives it, so the
+  /// `DeciderAnswer` checks always agree with the decision.
   static DeciderAnswer _ranked({
     required List<String> ids,
     required Map<String, double> probabilities,
     required int topK,
     required DeciderQuestionType questionType,
     required double? confidence,
-    required DeciderProvenance provenance,
+    required double? threshold,
+    required bool abstains,
+    required Duration scoreTime,
   }) {
     final order = List<int>.generate(ids.length, (i) => i)
       ..sort((a, b) {
@@ -277,8 +373,12 @@ final class EdgeOneDecisionSession implements DecisionSession {
     final sorted = [for (final i in order) ids[i]];
     final top = probabilities[sorted.first]!;
     final n = ids.length;
+    final reported = threshold == null
+        ? null
+        : agreeingThreshold(threshold, top, abstains: abstains);
     return DeciderAnswer(
-      choice: sorted.first,
+      choice: abstains ? null : sorted.first,
+      abstainReason: abstains ? AbstainReason.belowThreshold : null,
       ranked: [
         for (final id in sorted.take(topK))
           RankedOption(
@@ -292,7 +392,15 @@ final class EdgeOneDecisionSession implements DecisionSession {
       confidence: confidence,
       probabilities: probabilities,
       questionType: questionType,
-      provenance: provenance,
+      provenance: DeciderProvenance(
+        method: DeciderMethod.crossEncoder,
+        calibration: 'supplied',
+        encodeTime: Duration.zero,
+        scoreTime: scoreTime,
+        threshold: reported,
+        abstainSignal: top,
+        abstainSignalKind: AbstainSignalKind.topProbability,
+      ),
     );
   }
 
