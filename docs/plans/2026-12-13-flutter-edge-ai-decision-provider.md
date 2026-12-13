@@ -137,10 +137,21 @@ Correction (2026-12-13), from execution:
 
 Files: `test/real_model_test.dart`, package `README.md`.
 
-- [ ] Write a test that skips unless `EDGE_ONE_MODEL_PATH` points at a file matching the manifest; it registers the provider, installs the file with `FlutterEdgeAi.installDecisionModel()`, runs one Choice and one Noul `choose`, and compares the probabilities with `LocalEngine.evaluate` on the same request (exact match expected).
-- [ ] In the same test, two Choice deciders that differ only in `question` return different probabilities for the same input, which shows the question reaches the model.
-- [ ] Run it locally only while no other build or emulator runs; the model file is 529,296,864 bytes, and downloading it is a separate, explicit decision.
-- [ ] Document the run command and the skip condition in the package README.
+- [x] Write a test that skips unless `EDGE_ONE_MODEL_PATH` points at a file matching the manifest; it registers the provider, installs the file with `FlutterEdgeAi.installDecisionModel()`, runs one Choice and one Noul `choose`, and compares the probabilities with `LocalEngine.evaluate` on the same request (exact match expected).
+- [x] In the same test, two Choice deciders that differ only in `question` return different probabilities for the same input, which shows the question reaches the model.
+- [x] Run it locally only while no other build or emulator runs; the model file is 529,296,864 bytes, and downloading it is a separate, explicit decision.
+- [x] Document the run command and the skip condition in the package README.
+
+Correction (2026-12-14), from execution:
+
+- flutter_tester has no `shared_preferences` or `path_provider` plugin, and `FlutterEdgeAi.initialize` and the install storage use both, so the test sets `SharedPreferences.setMockInitialValues({})` and a `PathProviderPlatform` that keeps the storage in a temporary directory.
+  The package therefore has `shared_preferences`, `path_provider_platform_interface` and `plugin_platform_interface` as dev dependencies; all three were already in `pubspec.lock` as transitive packages, and `flutter pub get` changed no line of it.
+- The test installs the file with `fromFile`, which reads it in place, so the 529,296,864-byte file is not copied; `fromFile` names the installation after the file, so the skip condition also requires the pinned file name, and the provider then checks the SHA-256.
+- The test reads the manifest from `edge_one_flutter/assets/model_manifest.json` with its compiled-in digest, as `test/provider_test.dart` does, because the skip decision must be synchronous.
+- The flutter_edge_ai answers are collected first and `FlutterEdgeAi.dispose()` closes the model before `LocalEngine` opens the same file, so only one engine is open at a time.
+- Result of the one local run on macOS (12 cores, load average 6.6 at the start, no other build or emulator): passed in 17 seconds, with exact equality for both Choice and Noul.
+  For the state "I ordered a jacket three weeks ago and the tracking page has not changed since it left the warehouse.", the Choice question "What does the customer want?" gave refund 0.024581544708617186, status 0.9675733639192513 and cancel 0.007845091372131425; "How does the customer feel?" gave refund 0.04194821895827947, status 0.948144481743469 and cancel 0.00990729929825153; the Noul question "Is the parcel late?" gave yes 0.5692143201779991.
+- No defect in Tasks 1 to 5 appeared, so their behavior did not change.
 
 ## Task 7: CI and upstream drift
 
