@@ -157,9 +157,20 @@ Correction (2026-12-14), from execution:
 
 Files: `.github/workflows/ci.yml`, a new scheduled workflow under `.github/workflows/`.
 
-- [ ] Add the package's tests and analysis to the "System One schema and generated types" job, next to its "Test blocking native FFI lifecycle and bundled bindings" step, which already builds the native core with `tools/test_ffi_lifecycle.sh`.
-- [ ] Add a weekly scheduled workflow that copies the workspace, overrides `flutter_edge_ai` to the newest published version, and runs the package tests; a failure is the signal to review the SPI before widening the range.
+- [x] Add the package's tests and analysis to the "System One schema and generated types" job, next to its "Test blocking native FFI lifecycle and bundled bindings" step, which already builds the native core with `tools/test_ffi_lifecycle.sh`.
+- [x] Add a weekly scheduled workflow that copies the workspace, overrides `flutter_edge_ai` to the newest published version, and runs the package tests; a failure is the signal to review the SPI before widening the range.
 - [ ] Open the PR, let the hosted review and CI run, and record the first scheduled-run result once it exists.
+
+Correction (2026-12-14), from execution:
+
+- The new CI step runs `dart format`, `flutter analyze` and `flutter test` for the package; the job's earlier "Resolve and analyze Dart workspace" step does not change.
+- The scheduled workflow is `.github/workflows/flutter-edge-ai-drift.yml`; it runs every Monday at 04:17 UTC and has a `workflow_dispatch` trigger, so it can run before the first schedule.
+- The work is in `tools/check_flutter_edge_ai_drift.sh`: it copies the tracked files into an empty scratch directory, reads the newest version from the pub.dev API (or from `FLUTTER_EDGE_AI_VERSION`), appends a `dependency_overrides` entry to the copy's root `pubspec.yaml`, runs `flutter pub get`, checks the resolved version, and runs `flutter test` in the package.
+  The checkout is not changed, and the lockfile of the copy is not enforced, because the override changes it.
+  A scratch directory given as the argument must be empty, also when it is a symlink, and is kept; one the script makes with `mktemp -d` is removed on exit.
+- One local run on macOS resolved `flutter_edge_ai` 2.9.1, the newest published version on 2026-12-14, and all package tests passed.
+- The PR and the hosted review happen in this run; the first scheduled-run result can exist only after the merge, so it is recorded then and the third checkbox stays open.
+- Files outside the list also changed: `tools/check_flutter_edge_ai_drift.sh` holds the drift check, and the package `README.md` describes the weekly workflow and what a failure means.
 
 ## Follow-up outside this plan
 
