@@ -303,6 +303,55 @@ void main() {
     );
 
     test(
+      'the gate computes the confidence as edge-one-calibrate stores it',
+      () async {
+        // edge-one-calibrate stores an observed confidence as the threshold,
+        // computed over the sorted option ids and normalized at temperature 1
+        // before the fitted temperature. Listed c, b, a, the same
+        // distribution rounds below that threshold unless the gate repeats
+        // those steps.
+        const a = 1 / 60, b = 3 / 60, c = 1 - a - b;
+        const temperature = 2.0;
+        final stored = distributionConfidence(
+          calibrateProbabilities(calibrateProbabilities([a, b, c], 1), 2),
+        );
+        expect(
+          distributionConfidence(calibrateProbabilities([c, b, a], 2)),
+          lessThan(stored),
+        );
+        final router = HybridRouter(
+          local: TransformBackend(
+            (response) => SystemOneResponse(
+              model: response.model,
+              answers: {
+                'topic': const ChoiceAnswer(
+                  choice: 'c',
+                  probabilities: {'c': c, 'b': b, 'a': a},
+                  confidence: 0,
+                ),
+              },
+              usage: response.usage,
+            ),
+          ),
+          modelSha256: modelHash,
+          calibration: calibration(temperature: temperature, threshold: stored),
+        );
+        final response = await router.evaluate(
+          routingRequest(
+            questions: {
+              'topic': ChoiceQuestion(
+                instructions: 'synthetic instruction',
+                criteria: {'c': 'third', 'b': 'second', 'a': 'first'},
+              ),
+            },
+          ),
+        );
+        expect(routingFor(response, 'topic')['calibrated_confidence'], stored);
+        expect(routingFor(response, 'topic')['gate'], 'accepted');
+      },
+    );
+
+    test(
       'Noul and Score use calibrated distributions with inclusive threshold',
       () async {
         final router = HybridRouter(
