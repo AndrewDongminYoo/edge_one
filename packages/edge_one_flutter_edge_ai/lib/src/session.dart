@@ -323,17 +323,13 @@ final class EdgeOneDecisionSession implements DecisionSession {
         scoreTime: scoreTime,
       );
     }
-    // `edge-one-calibrate` stores an observed confidence as the threshold.
-    // It computes the confidence over the sorted option ids, normalized at
-    // temperature 1 and then scaled. The same steps in the same order give
-    // the same doubles here, so that confidence passes its own threshold.
-    final sorted = [..._optionIds]..sort();
-    final scaled = calibrateProbabilities(
-      calibrateProbabilities([for (final id in sorted) probabilities[id]!], 1),
+    // The same steps that `edge-one-calibrate` fits the threshold with, so
+    // an answer at the threshold passes it.
+    final scaledById = calibrateOptionProbabilities(
+      probabilities,
       calibration.temperature,
     );
-    final scaledById = {for (var i = 0; i < n; i++) sorted[i]: scaled[i]};
-    final calibrated = distributionConfidence(scaled);
+    final calibrated = distributionConfidence(scaledById.values);
     return _ranked(
       ids: _optionIds,
       probabilities: {for (final id in _optionIds) id: scaledById[id]!},

@@ -225,21 +225,17 @@ final class HybridRouter implements SystemOneBackend {
     if (fitted.type != type) {
       return {'gate': 'rejected', 'warning': 'questionTypeMismatch'};
     }
-    // edge-one-calibrate stores an observed confidence as the threshold. It
-    // orders the options by sorted id, normalizes at temperature 1 and then
-    // applies the fitted temperature; the same steps give the same doubles
-    // here, so an answer at the threshold passes it.
-    final probabilities = switch (answer) {
-      ChoiceAnswer(:final probabilities) => _bySortedId(probabilities),
-      ScoreAnswer(:final probabilities) => _bySortedId(probabilities),
-      NoulAnswer(:final noul) => [1 - noul, noul],
-    };
-    final confidence = distributionConfidence(
-      calibrateProbabilities(
-        calibrateProbabilities(probabilities, 1),
+    // The same steps that edge-one-calibrate fits the threshold with, so an
+    // answer at the threshold passes it.
+    final calibrated = switch (answer) {
+      ChoiceAnswer(:final probabilities) || ScoreAnswer(:final probabilities) =>
+        calibrateOptionProbabilities(probabilities, fitted.temperature).values,
+      NoulAnswer(:final noul) => calibrateProbabilities(
+        calibrateProbabilities([1 - noul, noul], 1),
         fitted.temperature,
       ),
-    );
+    };
+    final confidence = distributionConfidence(calibrated);
     return {
       'gate': fitted.accepts(confidence) ? 'accepted' : 'rejected',
       'calibrated_confidence': confidence,
@@ -247,11 +243,6 @@ final class HybridRouter implements SystemOneBackend {
     };
   }
 }
-
-/// The probabilities of [probabilities] in sorted id order.
-List<num> _bySortedId(Map<String, num> probabilities) => [
-  for (final id in probabilities.keys.toList()..sort()) probabilities[id]!,
-];
 
 SystemOneRequest _subset(SystemOneRequest request, Set<String> keys) =>
     SystemOneRequest(
