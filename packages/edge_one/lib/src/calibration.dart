@@ -152,6 +152,28 @@ double distributionConfidence(Iterable<num> probabilities) {
       .clamp(0.0, 1.0);
 }
 
+/// Rescales a Choice or Score distribution with [temperature] in the steps
+/// that `edge-one-calibrate` fits a threshold with: the options in sorted id
+/// order, normalized at temperature 1, then scaled.
+///
+/// The result is keyed by option id and iterates in sorted id order, so
+/// `distributionConfidence(result.values)` gives the same double as the
+/// confidence the fitting observed, and an answer at a stored threshold
+/// passes it. The listed order of [probabilities] does not change the result.
+Map<String, double> calibrateOptionProbabilities(
+  Map<String, num> probabilities,
+  double temperature,
+) {
+  final ids = probabilities.keys.toList()..sort();
+  final scaled = calibrateProbabilities(
+    calibrateProbabilities([for (final id in ids) probabilities[id]!], 1),
+    temperature,
+  );
+  return Map.unmodifiable({
+    for (var i = 0; i < ids.length; i++) ids[i]: scaled[i],
+  });
+}
+
 final _hash = RegExp(r'^[0-9a-f]{64}$');
 
 Map<String, Object?> _object(Object? value, Set<String> fields) {

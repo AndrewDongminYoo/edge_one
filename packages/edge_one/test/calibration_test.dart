@@ -96,6 +96,22 @@ void main() {
       expect(() => calibrateProbabilities([0.8, 0.2], t), throwsArgumentError);
     }
   });
+
+  test('option probabilities follow the fitting steps in sorted id order', () {
+    const a = 1 / 60, b = 3 / 60, c = 1 - a - b;
+    final fitted = calibrateProbabilities(
+      calibrateProbabilities([a, b, c], 1),
+      2,
+    );
+    final listed = calibrateOptionProbabilities({'c': c, 'b': b, 'a': a}, 2);
+    expect(listed.keys, ['a', 'b', 'c']);
+    expect(listed.values, orderedEquals(fitted));
+    expect(
+      distributionConfidence(listed.values),
+      distributionConfidence(fitted),
+    );
+    expect(calibrateOptionProbabilities({'a': a, 'b': b, 'c': c}, 2), listed);
+  });
 }
 
 Matcher closeList(List<double> values) =>
