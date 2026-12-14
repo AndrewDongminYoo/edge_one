@@ -121,17 +121,12 @@ final gate = profile.forQuestion('topic', modelSha256: loadedModelHash);
 if (gate != null) {
   // Same steps as fitting: sorted option ids, temperature 1, then the fitted
   // temperature, so a confidence equal to the threshold passes it.
-  final ids = cachedProbabilities.keys.toList()..sort();
-  final normalized = calibrateProbabilities(
-    [for (final id in ids) cachedProbabilities[id]!],
-    1,
-  );
-  final p = calibrateProbabilities(normalized, gate.temperature);
-  final acceptLocally = gate.accepts(distributionConfidence(p));
+  final p = calibrateOptionProbabilities(cachedProbabilities, gate.temperature);
+  final acceptLocally = gate.accepts(distributionConfidence(p.values));
 }
 ```
 
-A Noul answer uses `[1 - noul, noul]` in place of the sorted list.
+A Noul answer has no option ids: rescale `[1 - noul, noul]` with `calibrateProbabilities` at temperature 1 and then at `gate.temperature`.
 
 An unknown question or different model hash returns no calibration; the router
 owns its warning and conservative fallback. The artifact does not fingerprint
