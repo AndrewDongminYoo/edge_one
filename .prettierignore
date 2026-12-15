@@ -1,2 +1,4 @@
 # Dart JsonEncoder owns this generated baseline; CI compares exact output bytes.
 packages/edge-one-benchmark/test/fixtures/v1/expected-report.json
+# Xcode owns asset catalog JSON and rewrites it in its own style.
+packages/edge_one_flutter/example/ios_smoke/ios/Runner/Assets.xcassets/**/Contents.json

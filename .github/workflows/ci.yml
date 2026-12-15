@@ -44,6 +44,7 @@ jobs:
           dart format --output=none --set-exit-if-changed packages/edge_one packages/edge_one_flutter/lib
           dart run tools/check_dart_contract.dart
           dart analyze packages/edge_one
+          (cd packages/edge_one_flutter/example/ios_smoke && flutter pub get --enforce-lockfile)
           flutter analyze packages/edge_one_flutter
       - name: Test pure Dart contract and Decision API
         working-directory: packages/edge_one
@@ -230,3 +231,58 @@ jobs:
             .cache/m0/ios/iphonesimulator/build-receipt.json
             .cache/m0/ios/iphoneos/DerivedData/Build/Products/Release-iphoneos/EdgeOneM0.app/EdgeOneM0
             .cache/m0/ios/iphonesimulator/DerivedData/Build/Products/Release-iphonesimulator/EdgeOneM0.app/EdgeOneM0
+
+  flutter-ios-smoke:
+    name: Flutter iOS build and simulator smoke test (no model)
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: packages/edge_one_flutter/example/ios_smoke
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: 3.50.0
+          channel: stable
+          cache: true
+      - name: Check native build tools
+        run: |
+          cmake --version
+          python3 -c 'import re, subprocess, sys; v = re.search(r"(\d+)\.(\d+)", subprocess.check_output(["cmake", "--version"], text=True)); sys.exit(0 if (int(v[1]), int(v[2])) >= (3, 24) else "cmake 3.24 or later is required")'
+          xcodebuild -version
+      - name: Resolve the iOS host app
+        run: flutter pub get --enforce-lockfile
+      - name: Build unsigned iPhone arm64 app
+        run: flutter build ios --release --no-codesign
+      - name: Check that the app bundles the edge_one core
+        run: |
+          frameworks=build/ios/iphoneos/Runner.app/Frameworks
+          ls -la "$frameworks"
+          core=$(find "$frameworks" -maxdepth 2 -type f -name '*edge_one_core*' | head -n 1)
+          if [ -z "$core" ]; then
+            echo "No edge_one_core binary in $frameworks" >&2
+            exit 1
+          fi
+          lipo -archs "$core"
+          lipo -archs "$core" | grep -qw arm64
+      - name: Boot an iPhone simulator
+        id: simulator
+        run: |
+          udid=$(xcrun simctl list devices available --json |
+            jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))][0].udid // empty')
+          if [ -z "$udid" ]; then
+            echo 'No available iPhone simulator' >&2
+            exit 1
+          fi
+          xcrun simctl list devices | grep "$udid"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      - name: Run the app smoke test on the simulator
+        timeout-minutes: 40
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: flutter test integration_test/smoke_test.dart -d "$SIMULATOR_UDID" --reporter expanded
