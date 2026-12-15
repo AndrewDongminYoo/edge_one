@@ -313,8 +313,40 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      # A passing run takes about 10 minutes. The script runs the test a second
+      # time only when Flutter misses the VM Service address of the app.
       - name: Run the app smoke test on the simulator
-        timeout-minutes: 40
+        id: smoke
+        timeout-minutes: 30
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
-        run: flutter test integration_test/smoke_test.dart -d "$SIMULATOR_UDID" --reporter expanded
+        run: '"$GITHUB_WORKSPACE/tools/run_ios_smoke_test.sh" "$SIMULATOR_UDID"'
+      - name: Collect simulator diagnostics
+        if: failure() && steps.smoke.outcome == 'failure'
+        timeout-minutes: 10
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+          DIAGNOSTICS: ${{ runner.temp }}/simulator-diagnostics
+        run: |
+          mkdir -p "$DIAGNOSTICS"
+          # simctl can hang with the simulator, and macOS has no timeout command.
+          collect() {
+            local seconds=$1 output=$2
+            shift 2
+            perl -e 'alarm shift; exec @ARGV or exit 127' "$seconds" "$@" > "$DIAGNOSTICS/$output" 2>&1 ||
+              echo "$output: exit $?"
+          }
+          collect 30 host-processes.txt ps -axo pid,ppid,etime,stat,command
+          collect 60 screenshot.txt xcrun simctl io "$SIMULATOR_UDID" screenshot "$DIAGNOSTICS/screen.png"
+          collect 60 apps.txt xcrun simctl listapps "$SIMULATOR_UDID"
+          collect 60 launchctl.txt xcrun simctl spawn "$SIMULATOR_UDID" launchctl list
+          collect 300 system.log xcrun simctl spawn "$SIMULATOR_UDID" log show --last 20m --style compact
+          ls -l "$DIAGNOSTICS"
+      - name: Upload simulator diagnostics
+        if: failure() && steps.smoke.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-smoke-simulator-diagnostics-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/simulator-diagnostics
+          if-no-files-found: warn
+          retention-days: 7
