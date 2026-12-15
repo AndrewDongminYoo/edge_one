@@ -58,6 +58,13 @@ jobs:
           dart run bin/edge_one_benchmark.dart validate --suite test/fixtures/v1/suite.json
           dart run bin/edge_one_benchmark.dart report --suite test/fixtures/v1/suite.json > "$RUNNER_TEMP/benchmark-report.json"
           cmp test/fixtures/v1/expected-report.json "$RUNNER_TEMP/benchmark-report.json"
+      - name: Restore the pinned llama.cpp archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/m0/llama.cpp.tar.gz
+          key: llama-cpp-source-${{ hashFiles('spikes/m0/pins.json') }}
+      - name: Fetch and verify the pinned llama.cpp archive
+        run: python3 spikes/m0/setup.py fetch-source
       - name: Test verified model download state machine
         working-directory: packages/edge_one_flutter
         run: dart test test/model_store_test.dart
@@ -88,6 +95,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Restore the pinned llama.cpp archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/m0/llama.cpp.tar.gz
+          key: llama-cpp-source-${{ hashFiles('spikes/m0/pins.json') }}
+      - name: Fetch and verify the pinned llama.cpp archive
+        run: python3 spikes/m0/setup.py fetch-source
       - name: Configure pinned source and build the native library
         run: |
           cmake -S packages/edge_one_core -B "$RUNNER_TEMP/edge-one-core" -DCMAKE_BUILD_TYPE=Release
@@ -136,6 +150,11 @@ jobs:
         run: |
           bash setup.sh
           bash setup.sh
+      - name: Restore the pinned llama.cpp archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/m0/llama.cpp.tar.gz
+          key: llama-cpp-source-${{ hashFiles('spikes/m0/pins.json') }}
       - name: Fetch and verify pinned inputs
         run: .cache/m0/.venv/bin/python spikes/m0/setup.py fetch
       - name: Build Linux scorer
@@ -209,6 +228,11 @@ jobs:
           if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
           xcodegen --version
           xcodebuild -version
+      - name: Restore the pinned llama.cpp archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/m0/llama.cpp.tar.gz
+          key: llama-cpp-source-${{ hashFiles('spikes/m0/pins.json') }}
       - name: Fetch and verify pinned inputs
         run: .cache/m0/.venv/bin/python spikes/m0/setup.py fetch
       - name: Build native scorer and prepare iOS fixture
@@ -255,6 +279,14 @@ jobs:
           xcodebuild -version
       - name: Resolve the iOS host app
         run: flutter pub get --enforce-lockfile
+      - name: Restore the pinned llama.cpp archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/m0/llama.cpp.tar.gz
+          key: llama-cpp-source-${{ hashFiles('spikes/m0/pins.json') }}
+      - name: Fetch and verify the pinned llama.cpp archive
+        working-directory: .
+        run: python3 spikes/m0/setup.py fetch-source
       - name: Build unsigned iPhone arm64 app
         run: flutter build ios --release --no-codesign
       - name: Check that the app bundles the edge_one core
