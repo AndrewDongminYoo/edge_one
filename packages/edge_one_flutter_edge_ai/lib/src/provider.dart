@@ -103,10 +103,15 @@ final class EdgeOneDecisionModelProvider extends DecisionModelProvider {
   }
 
   DecisionModelDescription _description() => DecisionModelDescription(
-    questionTypes: {DeciderQuestionType.choice, DeciderQuestionType.noul},
+    questionTypes: {
+      DeciderQuestionType.choice,
+      DeciderQuestionType.noul,
+      DeciderQuestionType.score,
+    },
     maxInputTokens: manifest.limits['n_ctx']!,
     backends: {PreferredBackend.cpu},
     maxOptions: manifest.limits['max_options'],
+    maxLevels: manifest.limits['max_levels'],
   );
 
   /// The same size and digest check that `ModelStore` makes.

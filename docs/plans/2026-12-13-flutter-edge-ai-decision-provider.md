@@ -183,3 +183,10 @@ Correction (2026-12-14), after the merge:
 
 - Propose an optional Score `legend` on `DecisionModel.createDecider` and `DecisionSessionRequest` upstream, then add Score once it exists.
 - Android support waits for issue #14; publishing waits for the `edge_one_flutter` source packaging decision (issue #21).
+
+Correction (2026-12-15), Score follow-up:
+
+- The proposal was DenisovAV/flutter_edge_ai#1016. Upstream chose levels as `options` over a new `legend` parameter, and added `DecisionModelDescription.maxLevels` at this repository's request, because the pinned model bounds Choice options at 26 and Score levels at 10.
+- Core 2.9.3 (DenisovAV/flutter_edge_ai#1019) shipped both, together with optional `no`/`yes` texts for Noul and a rule that a provider refuses option `examples` it cannot use.
+- The provider now lists Score with `maxLevels: 10`, sends Noul texts and text examples to the model, and raises its lower bound to 2.9.3; the spec's Score and Options sections describe the mapping.
+- The real-model test now also runs a Noul question with `no`/`yes` texts and a three-level Score question. One local run on macOS passed with exact equality to `LocalEngine.evaluate` for both, and the Choice and Noul probabilities without texts were identical to the Task 6 run, so a request without texts or examples renders as before.

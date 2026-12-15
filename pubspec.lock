@@ -258,10 +258,10 @@ packages:
     dependency: transitive
     description:
       name: flutter_edge_ai
-      sha256: bb628b570b076743b1b24430cc9fee8f8862b2cf03b77f1f4d83636d31192843
+      sha256: "8b69d920e36821d4c5b203979f097518ff2ddb482a42e09637093d0e6f66c612"
       url: "https://pub.dev"
     source: hosted
-    version: "2.9.0"
+    version: "2.9.3"
   flutter_localizations:
     dependency: transitive
     description: flutter

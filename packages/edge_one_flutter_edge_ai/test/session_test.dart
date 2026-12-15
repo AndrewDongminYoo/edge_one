@@ -48,6 +48,12 @@ void main() {
     DeciderOption('ship'),
   ];
 
+  final levels = [
+    DeciderOption('0', description: 'Not urgent'),
+    DeciderOption('1', description: 'Soon'),
+    DeciderOption('2', description: 'Now'),
+  ];
+
   group('request mapping', () {
     test('the input becomes state and the question the instructions', () async {
       final decider = await model.createDecider(
@@ -132,6 +138,101 @@ void main() {
       final question = request.questions['q']! as NoulQuestion;
       expect(question.instructions, 'Is the parcel late?');
       expect(question.criteria, isNull);
+    });
+
+    test('Noul no and yes without texts send no criteria either', () async {
+      engine.reply = (_) => const NoulAnswer(noul: 0.5);
+      final decider = await model.createDecider(
+        question: 'Is the parcel late?',
+        questionType: DeciderQuestionType.noul,
+        options: [DeciderOption('no'), DeciderOption('yes')],
+      );
+      await decider.choose(text('input'));
+
+      final question = engine.requests.single.questions['q']! as NoulQuestion;
+      expect(question.criteria, isNull);
+    });
+
+    test('Noul texts become the false and true criteria', () async {
+      engine.reply = (_) => const NoulAnswer(noul: 0.5);
+      final decider = await model.createDecider(
+        question: 'Is the parcel late?',
+        questionType: DeciderQuestionType.noul,
+        options: [
+          DeciderOption('no', description: 'It is on schedule'),
+          DeciderOption('yes', description: 'It missed its date'),
+        ],
+      );
+      await decider.choose(text('input'));
+
+      final question = engine.requests.single.questions['q']! as NoulQuestion;
+      expect(question.criteria, {
+        'false': 'It is on schedule',
+        'true': 'It missed its date',
+      });
+    });
+
+    test('one Noul text sends both keys, the other one null', () async {
+      engine.reply = (_) => const NoulAnswer(noul: 0.5);
+      final decider = await model.createDecider(
+        question: 'Is the parcel late?',
+        questionType: DeciderQuestionType.noul,
+        options: [
+          DeciderOption('no'),
+          DeciderOption('yes', description: 'It missed its date'),
+        ],
+      );
+      await decider.choose(text('input'));
+
+      // The schema allows a null value; the renderer gives it the default
+      // wording, as for a question without criteria.
+      final question = engine.requests.single.questions['q']! as NoulQuestion;
+      expect(question.criteria, {'false': null, 'true': 'It missed its date'});
+    });
+
+    test('Score levels become the criteria, lowest first', () async {
+      engine.reply = (_) => scoreAnswer({'0': 0.2, '1': 0.5, '2': 0.3});
+      final decider = await model.createDecider(
+        question: 'How urgent is it?',
+        questionType: DeciderQuestionType.score,
+        options: levels,
+      );
+      await decider.choose(text('input'));
+
+      final question = engine.requests.single.questions['q']! as ScoreQuestion;
+      expect(question.instructions, 'How urgent is it?');
+      expect(question.criteria, ['Not urgent', 'Soon', 'Now']);
+    });
+
+    test('text examples follow the description; none leave it alone', () async {
+      final decider = await model.createDecider(
+        question: 'What does the customer want?',
+        options: [
+          DeciderOption(
+            'refund',
+            description: 'Money back',
+            examples: [
+              EmbeddingInput.text('I want my money back'),
+              EmbeddingInput.text('Refund me'),
+            ],
+          ),
+          DeciderOption(
+            'ship',
+            examples: [EmbeddingInput.text('Where is it?')],
+          ),
+          DeciderOption('other', description: 'Anything else'),
+        ],
+      );
+      engine.reply = (_) =>
+          choiceAnswer({'refund': 0.5, 'ship': 0.3, 'other': 0.2}, 0.25);
+      await decider.choose(text('input'));
+
+      final question = engine.requests.single.questions['q']! as ChoiceQuestion;
+      expect(question.criteria, {
+        'refund': 'Money back (examples: I want my money back; Refund me)',
+        'ship': 'examples: Where is it?',
+        'other': 'Anything else',
+      });
     });
   });
 
@@ -243,6 +344,36 @@ void main() {
 
       expect(answer.choice, 'no');
       expect(answer.noul, 0.3);
+    });
+
+    test('Score maps the levels with the request texts as legend', () async {
+      engine.reply = (_) => scoreAnswer({'0': 0.2, '1': 0.5, '2': 0.3});
+      final decider = await model.createDecider(
+        question: 'How urgent is it?',
+        questionType: DeciderQuestionType.score,
+        options: [
+          levels[0],
+          DeciderOption(
+            '1',
+            description: 'Soon',
+            examples: [EmbeddingInput.text('By Friday')],
+          ),
+          levels[2],
+        ],
+      );
+      final answer = await decider.choose(text('input'));
+
+      expect(answer.questionType, DeciderQuestionType.score);
+      expect(answer.choice, '1');
+      expect(answer.probabilities, {'0': 0.2, '1': 0.5, '2': 0.3});
+      expect([for (final r in answer.ranked) r.id], ['1', '2', '0']);
+      // The legend is the request's texts, not the criteria with examples:
+      // core compares it with the levels exactly.
+      expect(answer.legend, {'0': 'Not urgent', '1': 'Soon', '2': 'Now'});
+      expect(answer.expectedLevel, closeTo(1.1, 1e-12));
+      expect(answer.confidence, 0.25);
+      expect(answer.abstainReason, isNull);
+      expect(answer.provenance.threshold, isNull);
     });
 
     test('answers go through the DeciderAnswer constructor checks', () async {
@@ -447,5 +578,101 @@ void main() {
       );
       expect(model.isClosed, isFalse);
     });
+
+    test('a Score question without levels is refused', () async {
+      await expectLater(
+        model.createDecider(
+          question: 'How urgent is it?',
+          questionType: DeciderQuestionType.score,
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+      expect(engine.requests, isEmpty);
+      expect(model.isClosed, isFalse);
+    });
+
+    test('a fitted calibration is refused for a Score question', () async {
+      await expectLater(
+        model.createDecider(
+          question: 'How urgent is it?',
+          questionType: DeciderQuestionType.score,
+          options: levels,
+          calibration: EdgeOneDecisionCalibration(
+            question: QuestionCalibration(
+              type: 'score',
+              temperature: 1,
+              threshold: 0.5,
+            ),
+            modelSha256: manifest.sha256,
+          ),
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+      expect(model.isClosed, isFalse);
+    });
+
+    test('a fitted calibration is refused with option examples', () async {
+      EdgeOneDecisionCalibration fitted() => EdgeOneDecisionCalibration(
+        question: QuestionCalibration(
+          type: 'choice',
+          temperature: 1,
+          threshold: 0.5,
+        ),
+        modelSha256: manifest.sha256,
+      );
+      await expectLater(
+        model.createDecider(
+          question: 'Which?',
+          options: [
+            DeciderOption('a', examples: [EmbeddingInput.text('an a')]),
+            DeciderOption('b'),
+          ],
+          calibration: fitted(),
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+      // The same calibration without examples is accepted.
+      await model.createDecider(
+        question: 'Which?',
+        options: [DeciderOption('a'), DeciderOption('b')],
+        calibration: fitted(),
+      );
+      expect(model.isClosed, isFalse);
+    });
+
+    for (final (why, example) in [
+      ('an image example', EmbeddingInput.image(Uint8List.fromList([1, 2]))),
+      ('an empty text example', EmbeddingInput.text('')),
+      ('a blank text example', EmbeddingInput.text('   ')),
+      ('an audio example', EmbeddingInput.audio(Uint8List.fromList([1, 2]))),
+      (
+        'a text example with audio',
+        EmbeddingInput(text: 'caption', audio: Uint8List.fromList([1])),
+      ),
+      (
+        'a text example with an image',
+        EmbeddingInput(
+          text: 'caption',
+          images: [
+            Uint8List.fromList([1]),
+          ],
+        ),
+      ),
+    ]) {
+      test('$why is refused before any request', () async {
+        await expectLater(
+          model.createDecider(
+            question: 'Which?',
+            options: [
+              DeciderOption('a', examples: [example]),
+              DeciderOption('b'),
+            ],
+          ),
+          throwsA(isA<ArgumentError>()),
+        );
+        expect(engine.requests, isEmpty);
+        expect(model.isClosed, isFalse);
+      });
+    }
   });
 }

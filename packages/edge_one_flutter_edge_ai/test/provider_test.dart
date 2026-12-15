@@ -71,20 +71,18 @@ void main() {
       expect(provider.canHandle(specNamed('model.gguf.part')), isFalse);
     });
 
-    test('describe lists Choice and Noul on the CPU within the budget', () {
+    test('describe lists every question type on the CPU within the budget', () {
       final manifest = fixtureManifest(nCtx: 1536);
       final provider = EdgeOneDecisionModelProvider(manifest);
       final description = provider.describe(edgeOneDecisionModelSpec(manifest));
       expect(description.questionTypes, {
         DeciderQuestionType.choice,
         DeciderQuestionType.noul,
+        DeciderQuestionType.score,
       });
-      expect(
-        description.questionTypes,
-        isNot(contains(DeciderQuestionType.score)),
-      );
       expect(description.backends, {PreferredBackend.cpu});
       expect(description.maxOptions, 26);
+      expect(description.maxLevels, 10);
       expect(description.maxInputTokens, 1536);
     });
 

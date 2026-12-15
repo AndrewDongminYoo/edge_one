@@ -21,12 +21,11 @@ The package documents the SPI but, at 2.9.0, says no package in its repository s
 Goals:
 
 - `FlutterEdgeAi.initialize(decisionModels: [EdgeOneDecisionModelProvider()])` makes the pinned edge_one model installable and usable as a `flutter_edge_ai` decision model.
-- `createDecider` with `DeciderQuestionType.choice` or `noul` returns a `Decider` whose `choose` runs edge_one's native scorer and returns a valid `DeciderAnswer`.
-- Answers carry probabilities, a confidence and a ranked list for Choice, and P(yes) for Noul, computed the same way as `LocalEngine.evaluate`; a Choice session with a fitted calibration rescales them first (see [Calibration and abstention](#calibration-and-abstention)).
+- `createDecider` with `DeciderQuestionType.choice`, `noul` or `score` returns a `Decider` whose `choose` runs edge_one's native scorer and returns a valid `DeciderAnswer`.
+- Answers carry probabilities, a confidence and a ranked list for Choice and Score, and P(yes) for Noul, computed the same way as `LocalEngine.evaluate`; a Choice session with a fitted calibration rescales them first (see [Calibration and abstention](#calibration-and-abstention)).
 
 Non-goals:
 
-- Score questions (see [Score](#score)).
 - Remote escalation, masking, budgets or shadow mode inside the provider.
 - Multi-question prefix sharing through the SPI (see [Limits](#limits)).
 - Android, which `edge_one_flutter` does not build yet (issue #14).
@@ -39,7 +38,7 @@ It depends on `edge_one`, `edge_one_flutter` and `flutter_edge_ai`, and declares
 The name does not use the `flutter_edge_ai_` prefix, which the upstream publisher uses for its own engine packages.
 
 The SPI is `@experimental` and may change in a minor release; 2.9.0 already carried breaking Decider changes.
-The constraint is `flutter_edge_ai: '>=2.9.0 <2.10.0'`, and files that use the SPI add `// ignore_for_file: experimental_member_use`.
+The constraint is `flutter_edge_ai: '>=2.9.3 <2.10.0'` (2.9.3 is the first release whose decision models take a Score's levels; see [Score](#score)), and files that use the SPI add `// ignore_for_file: experimental_member_use`.
 This extends the repository's rule for llama.cpp (exact pin, CI regression check before a bump) to a pub dependency.
 A scheduled CI job resolves the newest `flutter_edge_ai` outside the range and runs the package tests, so an upstream break shows before a bump instead of after it.
 
@@ -49,7 +48,7 @@ The provider claims exactly one model: the file that the bundled `assets/model_m
 
 - `canHandle(spec)` is true only for a `DecisionModelSpec` whose single file has the manifest's `file` name.
   The provider exposes a helper that builds that spec from the manifest, with `source` and `expectedSize: bytes`, so apps do not retype the pin.
-- `describe(spec)` returns question types `{choice, noul}`, backends `{cpu}`, `maxOptions: 26` (the local option cap in BLUEPRINT.md), and `maxInputTokens` equal to the manifest's `limits.n_ctx`, which the renderer and scorer enforce as the token budget.
+- `describe(spec)` returns question types `{choice, noul, score}`, backends `{cpu}`, `maxOptions: 26` (the local option cap in BLUEPRINT.md) and `maxLevels: 10` (the manifest's `limits.max_levels`), and `maxInputTokens` equal to the manifest's `limits.n_ctx`, which the renderer and scorer enforce as the token budget.
 - `createModel(spec, files, config)` checks the installed file's size and SHA-256 against the manifest, with the same digest check that `ModelStore` uses, then builds `VerifiedModel(file, manifest)` (its constructor is public) and opens a `LocalEngine`.
   A size or hash mismatch throws `DeciderUnsupportedException` before the engine opens.
 
@@ -110,11 +109,22 @@ Any other `DecisionCalibration` subtype is refused with `ArgumentError`, as the 
 
 ## Score
 
-At 2.9.0, `DecisionModel.createDecider` and `DecisionSessionRequest` carry no level count or legend; options must be empty for Score.
+At 2.9.0, `DecisionModel.createDecider` and `DecisionSessionRequest` carried no level count or legend, so the first version did not list Score.
 A LiteTune model reads its levels from the trained file, but a general model needs them from the caller.
-So v1 does not list Score in `describe`.
-The upstream proposal is an optional `legend` (level index to text) on `createDecider` and `DecisionSessionRequest` for Score questions.
-Opening that proposal is a separate step after this package works for Choice and Noul.
+Upstream issue DenisovAV/flutter_edge_ai#1016 settled the shape, and core 2.9.3 (DenisovAV/flutter_edge_ai#1019) shipped it: a Score question passes its levels as `options` `"0"` … `"K − 1"`, lowest first, each with its text in `description`, bounded by `DecisionModelDescription.maxLevels`.
+
+- The session sends the levels' texts as `ScoreQuestion.criteria`, in order.
+- A Score request without options is refused with `ArgumentError`, because the model has no levels of its own.
+- The answer's `legend` is the request's level texts by level id, never the engine's, because core compares it with the levels exactly.
+  Its `probabilities` and `confidence` come from the engine's `ScoreAnswer`, and `choice` is the most probable level.
+- A Score answer never abstains, so `createDecider` refuses an `EdgeOneDecisionCalibration` for a Score question, as for Noul.
+
+## Options: texts and examples
+
+From 2.9.3 a Noul question may pass `no` and `yes`, each optionally with a description; the session sends those texts as `NoulQuestion.criteria` under `false` and `true`, and sends no criteria when neither has one.
+An option or a level with text `examples` is sent as its description followed by `(examples: a; b)`, or `examples: a; b` without a description, because the renderer escapes control characters and an option text cannot hold a line break.
+An example that is not text only, or is empty, is refused with `ArgumentError`, because the model reads text.
+Without examples the text is exactly the description, so such a request renders as before and the real-model parity and the fitted thresholds still hold; the model was not trained or calibrated with examples, so `createDecider` refuses an `EdgeOneDecisionCalibration` for options that have them.
 
 ## Limits
 
@@ -127,8 +137,8 @@ Opening that proposal is a separate step after this package works for Choice and
 
 1. Package tests with a fake `SystemOneBackend` behind the session: every Choice and Noul mapping row, the question carried in `instructions`, abstention with a threshold, with a null threshold and without calibration, hash mismatch, refused calibration subtype, image input, and each native status, all asserting a valid `DeciderAnswer`.
    A core test covers the new token-budget reason, and the existing native tests still pass.
-2. `describe` and `canHandle` tests: the pinned file name is claimed, any other name is not, and Score is not listed.
-3. A macOS integration test, gated on the pinned model file being present, that installs it through `flutter_edge_ai`, runs one Choice and one Noul `choose`, and compares the probabilities with `LocalEngine.evaluate` on the same request (exact match expected, same engine and settings, with `DecisionCalibration.fromModel()` so no fitted temperature rescales the answer).
+2. `describe` and `canHandle` tests: the pinned file name is claimed, any other name is not, and every question type is listed with `maxLevels`.
+3. A macOS integration test, gated on the pinned model file being present, that installs it through `flutter_edge_ai`, runs Choice, Noul (with and without `no`/`yes` texts) and Score `choose` calls, and compares the probabilities with `LocalEngine.evaluate` on the same request (exact match expected, same engine and settings, with `DecisionCalibration.fromModel()` so no fitted temperature rescales the answer).
 4. The scheduled upstream-drift CI job from [Package and dependency](#package-and-dependency).
 5. `dart format`, `flutter analyze` and the existing workspace gates pass.
 
@@ -138,4 +148,4 @@ Each has a default that this spec uses; changing one changes the sections named.
 
 - Package location: in this workspace (default, from the repository's own layout) or a separate repository; affects Package and dependency.
 - Hash mismatch: throw (default) or fall back to the manifest temperature with no threshold; affects Calibration and abstention.
-- Score: wait for an upstream `legend` field (default) or encode the legend into `instructions`; affects Score.
+- Score: settled upstream as levels in `options` (core 2.9.3) instead of a `legend` field or levels encoded into `instructions`; affects Score.
