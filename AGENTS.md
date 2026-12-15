@@ -46,6 +46,7 @@ M0 uses Python `unittest` and iOS XCTest; the contract schema uses Ajv fixtures.
 Use `test/*_test.dart` for Dart and Flutter tests.
 Add wire-format cases to `schemas/fixtures/system-one-v1-cases.json` so Ajv and the Dart codec check the same corpus.
 After changing `FakeEngine`, the recording format, or `schemas/examples/`, run `dart run tool/update_examples.dart` from `packages/edge_one` and review the regenerated answers.
+After changing the version or dependencies in `packages/edge_one/pubspec.yaml` or `packages/edge_one_flutter/pubspec.yaml`, run `flutter pub get` in `packages/edge_one_flutter/example/ios_smoke` and commit its `pubspec.lock`; CI resolves that lock with `--enforce-lockfile`.
 Commit only synthetic recordings; state redaction does not anonymize a request.
 Prioritize contract fixtures, delimiter escaping, question-level routing, cancellation, and model integrity checks.
 Validate shared-prefix inference against separate prefill, targeting probability differences below `1e-3` as specified in the blueprint.
