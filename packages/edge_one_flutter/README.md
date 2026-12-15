@@ -29,7 +29,9 @@ Standalone pub distribution needs an additional source packaging decision.
 The hook supports native macOS/Linux builds and declares Apple iOS cross-target flags.
 It selects `Unix Makefiles`, statically links llama/ggml into one bundled core library, and uses consistent Apple install names.
 This baseline uses CPU inference; Metal, Android, and Windows build integration are outside this slice.
-Apple iOS arm64 and simulator acceptance still require their own build and app smoke evidence.
+Hosted macOS CI builds the `example/ios_smoke` app for iPhone arm64 without code signing and checks that the app bundles the core library.
+CI also runs a model-free app smoke test on an iPhone simulator: the bundled core returns its own error text, and `LocalEngine.open` fails with 503 for a missing model file.
+CI does not prove physical-device GPU placement, Metal, or real model inference on iOS.
 
 ## Verification and generation
 
