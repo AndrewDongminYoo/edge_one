@@ -2,11 +2,14 @@
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import shutil
 import subprocess
 import tarfile
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -19,6 +22,36 @@ PINS = json.loads((HERE / "pins.json").read_text())
 MODEL_DIR = CACHE / "model"
 SOURCE = CACHE / f"llama.cpp-{PINS['llama_cpp_commit']}"
 ARCHIVE = CACHE / "llama.cpp.tar.gz"
+RETRY_DELAYS = (5, 15, 45, 90)
+MAX_RETRY_AFTER = 120
+
+
+def retry_delay(error, default):
+    """Return the seconds to wait before a retry, or None for a permanent error."""
+    if not isinstance(error, urllib.error.HTTPError):
+        return default
+    if error.code != 429 and error.code < 500:
+        return None
+    retry_after = error.headers.get("Retry-After", "") if error.headers else ""
+    if retry_after.isdecimal():
+        return min(max(int(retry_after), default), MAX_RETRY_AFTER)
+    return default
+
+
+def download(url, partial):
+    for default in (*RETRY_DELAYS, None):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response, partial.open(
+                "wb"
+            ) as output:
+                shutil.copyfileobj(response, output, length=1024 * 1024)
+            return
+        except (OSError, http.client.HTTPException) as error:
+            delay = None if default is None else retry_delay(error, default)
+            if delay is None:
+                raise
+            print(f"Download failed ({error}); retrying in {delay} s", flush=True)
+            time.sleep(delay)
 
 
 def fetch_file(url, destination, expected):
@@ -28,10 +61,7 @@ def fetch_file(url, destination, expected):
     destination.parent.mkdir(parents=True, exist_ok=True)
     partial = destination.with_name(destination.name + ".part")
     print(f"Downloading {destination.name}", flush=True)
-    with urllib.request.urlopen(url, timeout=60) as response, partial.open(
-        "wb"
-    ) as output:
-        shutil.copyfileobj(response, output, length=1024 * 1024)
+    download(url, partial)
     verify_file(partial, expected)
     partial.replace(destination)
 
@@ -67,6 +97,14 @@ def verify_source():
                 )
 
 
+def fetch_source_archive():
+    fetch_file(
+        f"https://codeload.github.com/ggml-org/llama.cpp/tar.gz/{PINS['llama_cpp_commit']}",
+        ARCHIVE,
+        {"sha256": PINS["llama_archive_sha256"]},
+    )
+
+
 def fetch():
     base = f"https://huggingface.co/{PINS['repo']}/resolve/{PINS['revision']}/"
     fetch_file(
@@ -77,11 +115,7 @@ def fetch():
     manifest = verified_manifest()
     for name in PINS["files"]:
         fetch_file(base + name, MODEL_DIR / name, manifest["files"][name])
-    fetch_file(
-        f"https://codeload.github.com/ggml-org/llama.cpp/tar.gz/{PINS['llama_cpp_commit']}",
-        ARCHIVE,
-        {"sha256": PINS["llama_archive_sha256"]},
-    )
+    fetch_source_archive()
     if not SOURCE.exists():
         with tarfile.open(ARCHIVE, "r:gz") as archive:
             archive.extractall(CACHE, filter="data")
@@ -176,11 +210,14 @@ def build(jobs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["fetch", "verify", "build"])
+    parser.add_argument("action", choices=["fetch", "fetch-source", "verify", "build"])
     parser.add_argument("--jobs", type=int, default=2)
     args = parser.parse_args()
     if args.action == "fetch":
         fetch()
+    elif args.action == "fetch-source":
+        fetch_source_archive()
+        print("Pinned llama.cpp source archive verified.")
     elif args.action == "build":
         build(args.jobs)
     else:

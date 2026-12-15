@@ -17,7 +17,10 @@ ctest --test-dir /tmp/edge-one-core --output-on-failure
 
 CMake downloads only the llama.cpp source archive pinned by `spikes/m0/pins.json`
 and verifies its SHA-256. It also uses the JSON header bundled in that archive;
-there is no separately floating JSON dependency or model download. For an
+there is no separately floating JSON dependency or model download. When
+`.cache/m0/llama.cpp.tar.gz` exists, CMake uses that archive, with the same
+SHA-256 check, and does not download. `python3 spikes/m0/setup.py fetch-source`
+creates it with Python 3.12 or later. For an
 already verified local source tree, CMake's standard
 `FETCHCONTENT_SOURCE_DIR_LLAMA_CPP` override avoids another source download.
 
