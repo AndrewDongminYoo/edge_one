@@ -115,3 +115,16 @@ ChoiceAnswer choiceAnswer(Map<String, num> probabilities, num confidence) {
     confidence: confidence,
   );
 }
+
+/// A Score answer over [probabilities] by level id, with confidence 0.25 and
+/// a legend unlike any request's, so a test can tell which legend reaches the
+/// `DeciderAnswer`.
+ScoreAnswer scoreAnswer(Map<String, num> probabilities) => ScoreAnswer(
+  score: probabilities.entries.fold<num>(
+    0,
+    (sum, e) => sum + int.parse(e.key) * e.value,
+  ),
+  legend: {for (final id in probabilities.keys) id: 'engine level $id'},
+  probabilities: probabilities,
+  confidence: 0.25,
+);

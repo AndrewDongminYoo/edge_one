@@ -75,9 +75,10 @@ final class _CancelWatch {
 final class EdgeOneDecisionSession implements DecisionSession {
   /// Throws [ArgumentError] for a calibration other than
   /// [DecisionCalibration.fromModel] and a Choice
-  /// [EdgeOneDecisionCalibration] fitted on [modelSha256], and
-  /// [DeciderUnsupportedException] for a question type other than Choice or
-  /// Noul.
+  /// [EdgeOneDecisionCalibration] fitted on [modelSha256], for a Score
+  /// question without levels, and for an option example that is not text;
+  /// [DeciderUnsupportedException] for a question type other than Choice,
+  /// Noul or Score.
   factory EdgeOneDecisionSession(
     DecisionSessionRequest request, {
     required DecisionEngine engine,
@@ -113,6 +114,16 @@ final class EdgeOneDecisionSession implements DecisionSession {
             'was fitted for a ${question.type} question, not a choice one',
           );
         }
+        // Examples change what the model reads, and the threshold was
+        // fitted without them.
+        if (request.options.any((option) => option.examples.isNotEmpty)) {
+          throw ArgumentError.value(
+            request.calibration,
+            'calibration',
+            'was fitted without option examples, so it does not cover a '
+                'question whose options have them',
+          );
+        }
         calibration = question;
       default:
         throw ArgumentError.value(
@@ -127,18 +138,53 @@ final class EdgeOneDecisionSession implements DecisionSession {
       final extra => '${request.question}\n\n$extra',
     };
     final SystemOneQuestion question;
+    Map<String, String>? legend;
     if (identical(request.questionType, DeciderQuestionType.choice)) {
       question = ChoiceQuestion(
         instructions: instructions,
         criteria: {
-          for (final option in request.options) option.id: option.description,
+          for (final option in request.options) option.id: _criterion(option),
         },
       );
     } else if (identical(request.questionType, DeciderQuestionType.noul)) {
-      question = NoulQuestion(instructions: instructions);
+      // Core has checked that the options are empty or `no` and `yes`, in
+      // that order; the model names them `false` and `true`.
+      final criteria = request.options.isEmpty
+          ? null
+          : {
+              'false': _criterion(request.options[0]),
+              'true': _criterion(request.options[1]),
+            };
+      question = NoulQuestion(
+        instructions: instructions,
+        criteria: criteria == null || criteria.values.every((c) => c == null)
+            ? null
+            : criteria,
+      );
+    } else if (identical(request.questionType, DeciderQuestionType.score)) {
+      // Core has checked that the options are empty or the levels "0" …
+      // "K − 1", each with its text, and at most `maxLevels` of them.
+      if (request.options.isEmpty) {
+        throw ArgumentError.value(
+          request.options,
+          'options',
+          'edge_one has no levels of its own: a score question needs its '
+              'levels as options',
+        );
+      }
+      question = ScoreQuestion(
+        instructions: instructions,
+        // Every level has a description, so every criterion is text.
+        criteria: [for (final option in request.options) _criterion(option)!],
+      );
+      // Core compares the answer's legend with the request's texts exactly,
+      // so it comes from the options, never from the engine.
+      legend = {
+        for (final option in request.options) option.id: option.description!,
+      };
     } else {
       throw DeciderUnsupportedException(
-        'edge_one answers choice and noul questions, not '
+        'edge_one answers choice, noul and score questions, not '
         '${request.questionType.name}.',
       );
     }
@@ -150,7 +196,37 @@ final class EdgeOneDecisionSession implements DecisionSession {
       [for (final option in request.options) option.id],
       question,
       calibration,
+      legend,
     );
+  }
+
+  /// The text the model reads for [option]: its description, followed by
+  /// its text examples when it has any. Without examples it is exactly the
+  /// description, so such a request renders as it did before 2.9.3.
+  ///
+  /// Throws [ArgumentError] for an example that is not text only, or blank:
+  /// the model reads text.
+  static String? _criterion(DeciderOption option) {
+    if (option.examples.isEmpty) return option.description;
+    final examples = [
+      for (final example in option.examples)
+        if (example.text case final text?
+            when text.trim().isNotEmpty &&
+                example.images.isEmpty &&
+                example.audio == null)
+          text
+        else
+          throw ArgumentError.value(
+            option.id,
+            'options',
+            'edge_one reads text examples only, and none blank',
+          ),
+    ];
+    final listed = 'examples: ${examples.join('; ')}';
+    return switch (option.description) {
+      null => listed,
+      final description => '$description ($listed)',
+    };
   }
 
   EdgeOneDecisionSession._(
@@ -161,6 +237,7 @@ final class EdgeOneDecisionSession implements DecisionSession {
     this._optionIds,
     this._question,
     this._calibration,
+    this._legend,
   );
 
   /// The key of the single question. It carries no meaning for the model:
@@ -183,6 +260,10 @@ final class EdgeOneDecisionSession implements DecisionSession {
   /// The fitted temperature and threshold of a Choice session; null for
   /// [DecisionCalibration.fromModel], which never abstains.
   final QuestionCalibration? _calibration;
+
+  /// A Score session's level texts by level id, from the request's options;
+  /// null for Choice and Noul.
+  final Map<String, String>? _legend;
   var _closed = false;
 
   /// This session's running call, so that [close] stops only this session's
@@ -280,6 +361,23 @@ final class EdgeOneDecisionSession implements DecisionSession {
         abstains: false,
         scoreTime: scoreTime,
       ),
+      (ScoreQuestion(), ScoreAnswer(:final probabilities, :final confidence)) =>
+        _ranked(
+          ids: _optionIds,
+          probabilities: {
+            for (final id in _optionIds)
+              id:
+                  probabilities[id]?.toDouble() ??
+                  (throw StateError('The engine gave no probability for $id.')),
+          },
+          topK: request.topK,
+          questionType: DeciderQuestionType.score,
+          confidence: confidence.toDouble(),
+          threshold: null,
+          abstains: false,
+          scoreTime: scoreTime,
+          legend: _legend,
+        ),
       (_, final other) => throw StateError(
         'The engine answered a ${_question.runtimeType} with $other.',
       ),
@@ -358,6 +456,7 @@ final class EdgeOneDecisionSession implements DecisionSession {
     required double? threshold,
     required bool abstains,
     required Duration scoreTime,
+    Map<String, String>? legend,
   }) {
     final order = List<int>.generate(ids.length, (i) => i)
       ..sort((a, b) {
@@ -388,6 +487,7 @@ final class EdgeOneDecisionSession implements DecisionSession {
       confidence: confidence,
       probabilities: probabilities,
       questionType: questionType,
+      legend: legend,
       provenance: DeciderProvenance(
         method: DeciderMethod.crossEncoder,
         calibration: 'supplied',

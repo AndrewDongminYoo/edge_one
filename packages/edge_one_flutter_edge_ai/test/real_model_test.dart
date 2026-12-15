@@ -72,6 +72,16 @@ final _options = [
   DeciderOption('status', description: 'The customer wants a delivery update'),
   DeciderOption('cancel'),
 ];
+const _scoreQuestion = 'How frustrated is the customer?';
+final _levels = [
+  DeciderOption('0', description: 'Calm'),
+  DeciderOption('1', description: 'Somewhat annoyed'),
+  DeciderOption('2', description: 'Very frustrated'),
+];
+final _noulOptions = [
+  DeciderOption('no', description: 'The parcel is on schedule'),
+  DeciderOption('yes', description: 'The parcel has missed its date'),
+];
 
 /// The request that a session of [question] sends, as `session.dart` builds
 /// it: the question alone as instructions, the options as criteria in order.
@@ -103,6 +113,8 @@ void main() {
       final DeciderAnswer choice;
       final DeciderAnswer otherChoice;
       final DeciderAnswer noul;
+      final DeciderAnswer noulWithTexts;
+      final DeciderAnswer score;
       try {
         await FlutterEdgeAi.installDecisionModel()
             .fromFile(modelPath!)
@@ -112,13 +124,16 @@ void main() {
         Future<DeciderAnswer> choose(
           String question, {
           DeciderQuestionType questionType = DeciderQuestionType.choice,
+          List<DeciderOption>? options,
         }) async {
           final decider = await model.createDecider(
             question: question,
             questionType: questionType,
-            options: identical(questionType, DeciderQuestionType.choice)
-                ? _options
-                : const [],
+            options:
+                options ??
+                (identical(questionType, DeciderQuestionType.choice)
+                    ? _options
+                    : const []),
             calibration: const DecisionCalibration.fromModel(),
           );
           try {
@@ -136,6 +151,16 @@ void main() {
           _noulQuestion,
           questionType: DeciderQuestionType.noul,
         );
+        noulWithTexts = await choose(
+          _noulQuestion,
+          questionType: DeciderQuestionType.noul,
+          options: _noulOptions,
+        );
+        score = await choose(
+          _scoreQuestion,
+          questionType: DeciderQuestionType.score,
+          options: _levels,
+        );
       } finally {
         // Closes the model and its engine before LocalEngine opens another.
         await FlutterEdgeAi.dispose();
@@ -146,6 +171,8 @@ void main() {
       );
       final SystemOneResponse expectedChoice;
       final SystemOneResponse expectedNoul;
+      final SystemOneResponse expectedNoulWithTexts;
+      final SystemOneResponse expectedScore;
       try {
         expectedChoice = await engine.evaluate(
           _request(manifest.id, _choice(_choiceQuestion)),
@@ -154,6 +181,27 @@ void main() {
           _request(
             manifest.id,
             const NoulQuestion(instructions: _noulQuestion),
+          ),
+        );
+        expectedNoulWithTexts = await engine.evaluate(
+          _request(
+            manifest.id,
+            NoulQuestion(
+              instructions: _noulQuestion,
+              criteria: {
+                'false': _noulOptions[0].description,
+                'true': _noulOptions[1].description,
+              },
+            ),
+          ),
+        );
+        expectedScore = await engine.evaluate(
+          _request(
+            manifest.id,
+            ScoreQuestion(
+              instructions: _scoreQuestion,
+              criteria: [for (final level in _levels) level.description!],
+            ),
           ),
         );
       } finally {
@@ -180,6 +228,27 @@ void main() {
         'yes': noulAnswer.noul.toDouble(),
       });
 
+      final noulTexts = expectedNoulWithTexts.answers['q']! as NoulAnswer;
+      printOnFailure('Noul with texts: ${noulWithTexts.probabilities}');
+      expect(noulWithTexts.probabilities, {
+        'no': 1 - noulTexts.noul.toDouble(),
+        'yes': noulTexts.noul.toDouble(),
+      });
+      // The texts change the rendered options, so the answer moves.
+      expect(noulWithTexts.probabilities, isNot(noul.probabilities));
+
+      final scoreAnswer = expectedScore.answers['q']! as ScoreAnswer;
+      printOnFailure('Score through flutter_edge_ai: ${score.probabilities}');
+      printOnFailure('Score through LocalEngine: ${scoreAnswer.probabilities}');
+      expect(score.probabilities, {
+        for (final level in _levels)
+          level.id: scoreAnswer.probabilities[level.id]!.toDouble(),
+      });
+      expect(score.confidence, scoreAnswer.confidence.toDouble());
+      expect(score.legend, {
+        for (final level in _levels) level.id: level.description!,
+      });
+
       // Only the question differs, so a different answer shows that the
       // question reaches the rendered prompt.
       printOnFailure('Other question: ${otherChoice.probabilities}');
@@ -188,7 +257,9 @@ void main() {
       // ignore: avoid_print
       print(
         'choice ${choice.probabilities}, other question '
-        '${otherChoice.probabilities}, noul ${noul.probabilities}',
+        '${otherChoice.probabilities}, noul ${noul.probabilities}, noul '
+        'with texts ${noulWithTexts.probabilities}, score '
+        '${score.probabilities}',
       );
     },
     skip: skip,
