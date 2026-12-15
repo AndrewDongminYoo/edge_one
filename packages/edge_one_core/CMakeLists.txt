@@ -11,8 +11,15 @@ set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(EDGE_ONE_LLAMA_URL
+  https://codeload.github.com/ggml-org/llama.cpp/tar.gz/441df11f65ea0b6d0c72965aaf70c8241070ddcb)
+# spikes/m0/setup.py stores the same archive here. URL_HASH checks both sources.
+set(EDGE_ONE_LLAMA_ARCHIVE "${CMAKE_CURRENT_SOURCE_DIR}/../../.cache/m0/llama.cpp.tar.gz")
+if(EXISTS "${EDGE_ONE_LLAMA_ARCHIVE}")
+  set(EDGE_ONE_LLAMA_URL "${EDGE_ONE_LLAMA_ARCHIVE}")
+endif()
 FetchContent_Declare(llama_cpp
-  URL https://codeload.github.com/ggml-org/llama.cpp/tar.gz/441df11f65ea0b6d0c72965aaf70c8241070ddcb
+  URL "${EDGE_ONE_LLAMA_URL}"
   URL_HASH SHA256=d55c444401db6734c2f4bba77c4d270f0e431c9e197ce5f35da8abe19a08c91b
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(llama_cpp)
