@@ -313,15 +313,14 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
-      # A passing run takes about 10 minutes. Some runs stop after the Xcode
-      # build and before the first test, so the verbose output names the last
-      # command that Flutter started.
+      # A passing run takes about 10 minutes. The script runs the test a second
+      # time only when Flutter misses the VM Service address of the app.
       - name: Run the app smoke test on the simulator
         id: smoke
-        timeout-minutes: 20
+        timeout-minutes: 30
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
-        run: flutter --verbose test integration_test/smoke_test.dart -d "$SIMULATOR_UDID" --reporter expanded
+        run: '"$GITHUB_WORKSPACE/tools/run_ios_smoke_test.sh" "$SIMULATOR_UDID"'
       - name: Collect simulator diagnostics
         if: failure() && steps.smoke.outcome == 'failure'
         timeout-minutes: 10
@@ -341,7 +340,7 @@ jobs:
           collect 60 screenshot.txt xcrun simctl io "$SIMULATOR_UDID" screenshot "$DIAGNOSTICS/screen.png"
           collect 60 apps.txt xcrun simctl listapps "$SIMULATOR_UDID"
           collect 60 launchctl.txt xcrun simctl spawn "$SIMULATOR_UDID" launchctl list
-          collect 300 system.log xcrun simctl spawn "$SIMULATOR_UDID" log show --last 25m --style compact
+          collect 300 system.log xcrun simctl spawn "$SIMULATOR_UDID" log show --last 20m --style compact
           ls -l "$DIAGNOSTICS"
       - name: Upload simulator diagnostics
         if: failure() && steps.smoke.outcome == 'failure'
