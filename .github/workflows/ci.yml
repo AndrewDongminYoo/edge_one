@@ -299,7 +299,7 @@ jobs:
             exit 1
           fi
           lipo -archs "$core"
-          lipo -archs "$core" | grep -qw arm64
+          grep -qw arm64 <<<"$(lipo -archs "$core")"
       - name: Boot an iPhone simulator
         id: simulator
         run: |
